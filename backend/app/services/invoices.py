@@ -12,7 +12,7 @@ from ..models import (Customer, CustomerBalanceEntry, Debt, DebtPayment, Invoice
                       StockMovement, User, utcnow)
 from .. import security
 from . import audit
-from .finance import PAY_METHODS, add_ledger, local_year
+from .finance import PAY_METHODS, add_ledger, deposit_balance, local_year
 from .units import ZERO, D, catalog_unit_price, q2, q3, to_base
 
 DEFAULT_LABEL = "Article Divers"
@@ -108,7 +108,24 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
         paid = total if payload.get("paid_amount") in (None, "") else q2(D(payload["paid_amount"], "montant payé"))
     if paid < 0 or paid > total:
         raise ApiError(422, "INVALID_AMOUNT", "Montant payé invalide.")
-    owed = total - paid
+
+    use_advance = bool(payload.get("use_advance"))
+    raw_adv = payload.get("advance_amount")
+    adv_used = ZERO
+    if use_advance or raw_adv not in (None, ""):
+        if not customer:
+            raise ApiError(422, "CUSTOMER_REQUIRED", "Sélectionnez un client pour utiliser une avance.")
+        avail_adv = deposit_balance(db, customer.id)
+        if raw_adv not in (None, ""):
+            adv_used = q2(D(raw_adv, "avance utilisée"))
+        else:
+            adv_used = min(avail_adv, max(ZERO, total - paid))
+        if adv_used < 0 or adv_used > avail_adv:
+            raise ApiError(422, "INSUFFICIENT_DEPOSIT", f"Avance insuffisante (disponible: {avail_adv}).")
+        if paid + adv_used > total:
+            raise ApiError(422, "INVALID_AMOUNT", "Le paiement et l'avance dépassent le total de la facture.")
+
+    owed = total - paid - adv_used
     if owed > 0:
         if not customer:
             raise ApiError(422, "CUSTOMER_REQUIRED", "Sélectionnez un client pour une vente à crédit.")
@@ -124,6 +141,16 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
                   paid_amount=paid, payment_method=method, paid_method=paid_method if paid > 0 else None,
                   client_ref=ref, note=(payload.get("note") or None))
     db.add(inv)
+    db.flush()
+    if adv_used > 0:
+        db.add(CustomerBalanceEntry(
+            customer_id=customer.id,
+            kind="APPLY",
+            amount=-adv_used,
+            invoice_id=inv.id,
+            user_id=user.id,
+            note=f"Commande {receipt_no}",
+        ))
     db.flush()
     for r in resolved:
         prod: Product | None = r["prod"]
@@ -180,6 +207,22 @@ def void_invoice(db: Session, user: User, inv: Invoice, reason: str, admin_passw
         entries += list(db.execute(select(LedgerEntry).where(
             LedgerEntry.ref_type == "debt_payment", LedgerEntry.ref_id.in_(pay_ids or [-1]))).scalars())
         debt.status, debt.balance = "CANCELLED", ZERO
+    if inv.customer_id:
+        applied_rows = list(db.execute(
+            select(CustomerBalanceEntry).where(
+                CustomerBalanceEntry.invoice_id == inv.id,
+                CustomerBalanceEntry.kind == "APPLY",
+            )
+        ).scalars())
+        for app in applied_rows:
+            db.add(CustomerBalanceEntry(
+                customer_id=inv.customer_id,
+                kind="VOID_RETURN",
+                amount=-app.amount,
+                invoice_id=inv.id,
+                user_id=user.id,
+                note=f"Annulation {inv.receipt_no}",
+            ))
     for e in entries:
         add_ledger(db, e.method, -e.amount, "VOID_REVERSAL", user, "invoice", inv.id,
                    f"Annulation {inv.receipt_no}")

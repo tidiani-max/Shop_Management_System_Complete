@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CustomerCreditModal, CustomerCreditPage } from "./CustomerCredit";
+import { CustomerCreditPage, CustomerCreditPage as CustomerCreditModal } from "./CustomerCredit";
 import { OwnerInsights } from "./Insights";
 import { AddPackagingForm, BASE_UNITS, MoneyField, PackagingBuilder } from "./StockInputs";
 import {
@@ -57,6 +57,7 @@ type Page =
   | "money"
   | "debts"
   | "stock"
+  | "profit"
   | "sales"
   | "history"
   | "alerts"
@@ -179,6 +180,7 @@ const copy = {
     daily: "Jour",
     weekly: "Semaine",
     monthly: "Mois",
+    yearly: "Année",
     menu: "Menu",
     emptyCart: "Votre panier est vide",
     addItems: "Touchez un produit pour l’ajouter",
@@ -294,6 +296,7 @@ const copy = {
     daily: "يوم",
     weekly: "أسبوع",
     monthly: "شهر",
+    yearly: "سنة",
     menu: "القائمة",
     emptyCart: "سلة المشتريات فارغة",
     addItems: "اضغط على منتج لإضافته",
@@ -1680,24 +1683,25 @@ function Shell({
         { id: "settings", label: t.settings, icon: Settings },
       ]
     : role === "worker"
-      ? [
-          { id: "dashboard", label: t.home, icon: Home },
-          { id: "sales", label: t.sales, icon: ShoppingCart },
-          { id: "stock", label: t.stock, icon: Package },
-          { id: "credit", label: lang === "fr" ? "Crédits clients" : "ديون العملاء", icon: Users },
-          { id: "history", label: t.history, icon: History },
-          { id: "settings", label: t.settings, icon: Settings },
-        ]
-      : [
-          { id: "dashboard", label: t.home, icon: Home },
-          { id: "money", label: t.money, icon: Wallet },
-          { id: "debts", label: t.debts, icon: Users },
-          { id: "stock", label: t.stock, icon: Package },
-          { id: "team", label: lang === "fr" ? "Équipe" : "الفريق", icon: Users },
-          { id: "history", label: t.reports, icon: FileText },
-          { id: "alerts", label: t.alerts, icon: AlertTriangle },
-          { id: "settings", label: t.settings, icon: Settings },
-        ];
+        ? [
+            { id: "dashboard", label: t.home, icon: Home },
+            { id: "sales", label: t.sales, icon: ShoppingCart },
+            { id: "stock", label: t.stock, icon: Package },
+            { id: "credit", label: lang === "fr" ? "Crédits clients" : "ديون العملاء", icon: Users },
+            { id: "history", label: t.history, icon: History },
+            { id: "settings", label: t.settings, icon: Settings },
+          ]
+        : [
+            { id: "dashboard", label: t.home, icon: Home },
+            { id: "money", label: t.money, icon: Wallet },
+            { id: "debts", label: t.debts, icon: Users },
+            { id: "stock", label: t.stock, icon: Package },
+            { id: "profit", label: lang === "fr" ? "Bénéfice" : "الأرباح", icon: TrendingUp },
+            { id: "team", label: lang === "fr" ? "Équipe" : "الفريق", icon: Users },
+            { id: "history", label: t.reports, icon: FileText },
+            { id: "alerts", label: t.alerts, icon: AlertTriangle },
+            { id: "settings", label: t.settings, icon: Settings },
+          ];
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -1890,6 +1894,7 @@ function OwnerContent({ t, lang, page, setPage, setModal, notify, workers, setWo
   if (page === "money") return <MoneyPage t={t} lang={lang} setModal={setModal} notify={notify} />;
   if (page === "debts") return <DebtsPage t={t} lang={lang} setModal={setModal} />;
   if (page === "stock") return <StockPage t={t} lang={lang} setModal={setModal} />;
+  if (page === "profit") return <ProfitPage t={t} lang={lang} setModal={setModal} />;
   if (page === "team")
     return (
       <TeamPage
@@ -1911,6 +1916,7 @@ function OwnerDashboard({ t, lang, setPage }: any) {
   const [period, setPeriod] = useState("day");
   const { data: d } = useFetch<any>(`/dashboard?period=${period}`);
   if (!d) return <div className="page-heading"><p>…</p></div>;
+  const pw = periodWords(period, lang);
   const kindTitle = (k: string, note: string | null) =>
     k === "SALE"
       ? `${lang === "fr" ? "Vente" : "عملية بيع"} ${note || ""}`
@@ -1925,14 +1931,14 @@ function OwnerDashboard({ t, lang, setPage }: any) {
         <div>
           <p>{t.hello}</p>
           <h1>{user?.name}</h1>
-          <span>{formatDate(lang)}</span>
+          <span>{period === "day" ? formatDate(lang) : `${d.period.from} → ${d.period.to}`}</span>
         </div>
         <PeriodFilter t={t} period={period} setPeriod={setPeriod} />
       </div>
       <div className="metrics-grid">
         <Metric
           icon={<ArrowDownIcon />}
-          label={t.received}
+          label={pw.received}
           amount={num(d.received)}
           lang={lang}
           tone="green"
@@ -1940,7 +1946,7 @@ function OwnerDashboard({ t, lang, setPage }: any) {
         />
         <Metric
           icon={<ArrowUpIcon />}
-          label={t.spent}
+          label={pw.spent}
           amount={num(d.spent)}
           lang={lang}
           tone="orange"
@@ -1956,7 +1962,7 @@ function OwnerDashboard({ t, lang, setPage }: any) {
         />
         <Metric
           icon={<TrendingUp />}
-          label={t.balance}
+          label={pw.bilan}
           amount={num(d.balance)}
           lang={lang}
           tone="blue"
@@ -2044,6 +2050,21 @@ function OwnerDashboard({ t, lang, setPage }: any) {
     </>
   );
 }
+function periodWords(period: string, lang: Lang) {
+  const fr = lang === "fr";
+  const W: Record<string, { when: string; bilan: string }> = {
+    day: { when: fr ? "aujourd’hui" : "اليوم", bilan: fr ? "Bilan du jour" : "حصيلة اليوم" },
+    week: { when: fr ? "cette semaine" : "هذا الأسبوع", bilan: fr ? "Bilan de la semaine" : "حصيلة الأسبوع" },
+    month: { when: fr ? "ce mois" : "هذا الشهر", bilan: fr ? "Bilan du mois" : "حصيلة الشهر" },
+    year: { when: fr ? "cette année" : "هذه السنة", bilan: fr ? "Bilan de l’année" : "حصيلة السنة" },
+  };
+  const w = W[period] || W.day;
+  return {
+    received: fr ? `Argent reçu ${w.when}` : `المبالغ المستلمة ${w.when}`,
+    spent: fr ? `Argent dépensé ${w.when}` : `المبالغ المصروفة ${w.when}`,
+    bilan: w.bilan,
+  };
+}
 
 function PeriodFilter({ t, period, setPeriod }: any) {
   return (
@@ -2052,6 +2073,7 @@ function PeriodFilter({ t, period, setPeriod }: any) {
         ["day", t.daily],
         ["week", t.weekly],
         ["month", t.monthly],
+        ["year", t.yearly],
       ].map((x) => (
         <button
           key={x[0]}
@@ -2229,6 +2251,7 @@ function RegisterCard({ t, lang, notify }: any) {
 }
 
 function DebtsPage({ t, lang, setModal }: any) {
+  const fr = lang === "fr";
   const [tab, setTab] = useState("mine");
   const { data } = useFetch<any>("/finance/debts");
   const dir = tab === "mine" ? "RECEIVABLE" : "PAYABLE";
@@ -2267,19 +2290,37 @@ function DebtsPage({ t, lang, setModal }: any) {
       </div>
       <section className="card table-card">
         <div className="people-list">
-          {rows.map((r: any) => (
+                    {rows.map((r: any) => (
             <div className="person-row" key={r.id}>
               <div className="person-avatar">{r.party_name.split(" ").map((x: string) => x[0]).join("").slice(0, 2)}</div>
               <div className="person-name">
                 <b>{r.party_name}</b>
                 <small>{ltr(r.phone || "")}</small>
                 {r.items?.length > 0 && <small>{r.items.join(" · ")}</small>}
+                <small>
+                  {new Date(r.created_at).toLocaleDateString(lang === "ar" ? "ar-MA" : "fr-FR")}
+                  {r.recorded_by ? ` · ${fr ? "enregistré par" : "سجّله"} ${r.recorded_by}` : ""}
+                </small>
+                {r.receipt_total != null && (
+                  <small>
+                    {fr ? "Achat de stock" : "شراء بضاعة"}: {money(num(r.receipt_total), lang)} ·{" "}
+                    {num(r.receipt_paid_now) > 0
+                      ? `${fr ? "payé à la réception" : "مدفوع عند الاستلام"}: ${money(num(r.receipt_paid_now), lang)}`
+                      : fr ? "pris à crédit (rien payé à la réception)" : "أُخذ بالدين (دون دفع عند الاستلام)"}
+                  </small>
+                )}
+                {(r.payments || []).map((p: any, i: number) => (
+                  <small key={i}>
+                    ↳ {new Date(p.created_at).toLocaleDateString(lang === "ar" ? "ar-MA" : "fr-FR")} · {money(num(p.amount), lang)} ·{" "}
+                    {PAY_METHODS(t).find((m) => m[0] === p.method)?.[1] || (p.method === "deposit" ? (fr ? "Avance client" : "سلفة عميل") : p.method)} · {p.by}
+                  </small>
+                ))}
                 {num(r.deposit_balance) > 0 && (
-                  <small>{lang === "fr" ? "Avance détenue" : "سلفة محفوظة"}: {money(num(r.deposit_balance), lang)}</small>
+                  <small>{fr ? "Avance détenue" : "سلفة محفوظة"}: {money(num(r.deposit_balance), lang)}</small>
                 )}
               </div>
               <div>
-                <small>{lang === "fr" ? "Dette initiale" : "الدين الأصلي"}</small>
+                <small>{fr ? "Dette initiale" : "الدين الأصلي"}</small>
                 <b>{money(num(r.original_amount), lang)}</b>
               </div>
               <div>
@@ -2302,6 +2343,18 @@ function StockPage({ t, lang, setModal, readOnly = false }: any) {
   const canReceive = user?.role === "OWNER" || !!user?.can_receive_stock;
   const [query, setQuery] = useState("");
   const { data } = useFetch<any[]>("/products");
+    const { data: receipts } = useFetch<any[]>("/stock/receipts?limit=30");
+  const isOwner = user?.role === "OWNER";
+  const fr = lang === "fr";
+  const rs = (s: string): [string, string] =>
+    ({
+      PAID: [fr ? "Payé" : "مدفوع", "green"],
+      PARTIAL: [fr ? "Payé en partie" : "مدفوع جزئياً", "amber"],
+      CREDIT: [fr ? "À crédit" : "بالدين", "red"],
+      TO_COMPLETE: [fr ? "Prix d’achat à compléter" : "السعر بحاجة للإكمال", "amber"],
+      INITIAL: [fr ? "Stock initial" : "مخزون أولي", "green"],
+      UNSET: [fr ? "Paiement non précisé" : "الدفع غير محدد", "amber"],
+    } as any)[s] || [s, "amber"];
   const all = data || [];
   const list = all.filter((p) => ((lang === "ar" && p.name_ar) || p.name_fr).toLowerCase().includes(query.toLowerCase()));
   const low = all.filter((p) => num(p.stock_qty) > 0 && num(p.stock_qty) <= num(p.low_stock_threshold)).length;
@@ -2358,13 +2411,50 @@ function StockPage({ t, lang, setModal, readOnly = false }: any) {
                 {q <= 0 ? t.out : q <= num(p.low_stock_threshold) ? t.low : lang === "fr" ? "Disponible" : "متوفر"}
               </span>
               {!readOnly ? (
-                <button className="icon-only" onClick={() => { modalStore.data = { product: p }; setModal("product"); }}>
-                  <ChevronRight size={18} />
-                </button>
+                <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <button className="btn small secondary" onClick={() => { modalStore.data = { product: p }; setModal("adjust"); }}>
+                    {lang === "fr" ? "Corriger" : "تصحيح"}
+                  </button>
+                  <button className="icon-only" onClick={() => { modalStore.data = { product: p }; setModal("product"); }}>
+                    <ChevronRight size={18} />
+                  </button>
+                </span>
               ) : <span />}
             </div>
           );
         })}
+      </section>
+            <section className="card">
+        <CardTitle title={fr ? "Dernières réceptions de stock" : "آخر عمليات استلام البضاعة"} />
+        <div className="people-list">
+          {(receipts || []).map((r: any) => {
+            const [label, tone] = rs(r.status);
+            return (
+              <div className="person-row" key={r.id}>
+                <div className="person-name">
+                  <b>{r.product} · {formatNumber(num(r.quantity), lang)} {r.unit_name}</b>
+                  <small>
+                    {new Date(r.created_at).toLocaleString(lang === "ar" ? "ar-MA" : "fr-FR")} · {fr ? "reçu par" : "استلمه"} {r.received_by}
+                    {r.supplier ? ` · ${r.supplier}` : ""}
+                  </small>
+                </div>
+                {isOwner && r.total_cost != null && (
+                  <>
+                    <div><small>{fr ? "Total achat" : "إجمالي الشراء"}</small><b>{money(num(r.total_cost), lang)}</b></div>
+                    <div><small>{fr ? "Reste à payer" : "المتبقي"}</small><strong>{money(num(r.remaining), lang)}</strong></div>
+                  </>
+                )}
+                <span className={`badge ${tone}`}>{label}</span>
+                {isOwner && r.status === "TO_COMPLETE" && (
+                  <button className="btn small primary" onClick={() => { modalStore.data = { receipt: r }; setModal("complete_receipt"); }}>
+                    {fr ? "Compléter" : "إكمال"}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {(receipts || []).length === 0 && <p className="muted" style={{ padding: 18 }}>{fr ? "Aucune réception pour le moment." : "لا توجد عمليات استلام بعد."}</p>}
+        </div>
       </section>
     </>
   );
@@ -2378,6 +2468,15 @@ function ReportsPage({ t, lang, notify, setModal }: any) {
   const { data: inv } = useFetch<any[]>(`/invoices?date_from=${from}&date_to=${to}&limit=100`);
   const { data: d } = useFetch<any>("/dashboard");
   const fr = lang === "fr";
+  const setRange = (k: "day" | "week" | "month" | "year") => {
+    const now = new Date();
+    const start = new Date(now);
+    if (k === "week") start.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    if (k === "month") start.setDate(1);
+    if (k === "year") { start.setMonth(0); start.setDate(1); }
+    setFrom(start.toLocaleDateString("sv-SE"));
+    setTo(now.toLocaleDateString("sv-SE"));
+  };
   return (
     <>
       <div className="page-heading row">
@@ -2391,6 +2490,11 @@ function ReportsPage({ t, lang, notify, setModal }: any) {
             {t.print}
           </button>
         </div>
+      </div>
+            <div className="period" style={{ marginBottom: 12 }}>
+        {([["day", t.daily], ["week", t.weekly], ["month", t.monthly], ["year", t.yearly]] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setRange(k)}>{l}</button>
+        ))}
       </div>
       <div className="form-grid">
         <Field label={fr ? "Du" : "من"} type="date" value={from} onChange={(e: any) => setFrom(e.target.value)} />
@@ -2408,10 +2512,10 @@ function ReportsPage({ t, lang, notify, setModal }: any) {
         <TrendingUp size={52} />
       </div>
       <div className="summary-grid">
-        <Summary label={t.received} value={money(num(s?.cash_in_from_sales) + num(s?.cash_in_from_debt_repayments), lang)} />
-        <Summary label={t.spent} value={money(num(s?.expenses), lang)} />
+        <Summary label={fr ? "Argent reçu sur la période" : "المبالغ المستلمة في الفترة"} value={money(num(s?.cash_in_from_sales) + num(s?.cash_in_from_debt_repayments), lang)} />
+        <Summary label={fr ? "Argent dépensé sur la période" : "المبالغ المصروفة في الفترة"} value={money(num(s?.expenses), lang)} />
         <Summary label={t.customersOwe} value={money(num(d?.receivables), lang)} />
-        <Summary label={t.iOwe} value={money(num(d?.payables), lang)} />
+        <Summary label={`${t.iOwe} · ${fr ? "à ce jour" : "حتى الآن"}`} value={money(num(d?.payables), lang)} />
       </div>
       <section className="card">
         <CardTitle title={fr ? "Résumé des opérations" : "ملخص العمليات"} />
@@ -2463,6 +2567,116 @@ function Summary({ label, value }: any) {
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
+  );
+}
+function ProfitPage({ t, lang, setModal }: any) {
+  const fr = lang === "fr";
+  const [period, setPeriod] = useState("month");
+  const { data: d } = useFetch<any>(`/reports/profit?period=${period}`);
+  const { data: prods } = useFetch<any[]>("/products");
+  if (!d) return <div className="page-heading"><p>…</p></div>;
+  const tot = d.totals;
+  const unknown = num(tot.revenue_unknown);
+  const addCost = (r: any) => {
+    const p = (prods || []).find((x) => x.id === r.product_id);
+    if (!p) return;
+    modalStore.data = { product: p };
+    setModal("product");
+  };
+  const badge = (s: string): [string, string] =>
+    s === "OK"
+      ? [fr ? "Calculé" : "محسوب", "green"]
+      : s === "PARTIAL"
+        ? [fr ? "Partiel" : "جزئي", "amber"]
+        : [fr ? "Prix d’achat manquant" : "سعر الشراء مفقود", "red"];
+  const gran = d.period.granularity === "hour" ? (fr ? "Heure" : "الساعة") : d.period.granularity === "day" ? (fr ? "Jour" : "اليوم") : fr ? "Mois" : "الشهر";
+  return (
+    <>
+      <div className="page-heading row">
+        <div>
+          <h1>{fr ? "Bénéfice" : "الأرباح"}</h1>
+          <p>{d.period.from} → {d.period.to}</p>
+        </div>
+        <PeriodFilter t={t} period={period} setPeriod={setPeriod} />
+      </div>
+      <div className="metrics-grid">
+        <Metric icon={<ShoppingBag />} label={fr ? "Ventes (chiffre d’affaires)" : "المبيعات"} amount={num(tot.revenue)} lang={lang} tone="blue" note={`${tot.invoices} ${fr ? "factures" : "فواتير"}`} />
+        <Metric icon={<TrendingUp />} label={fr ? "Bénéfice confirmé" : "الربح المؤكد"} amount={num(tot.profit)} lang={lang} tone="green" note={`${fr ? "sur" : "من"} ${money(num(tot.revenue_calculable), lang)} ${fr ? "de ventes avec prix d’achat connu" : "من مبيعات سعر شرائها معروف"}`} />
+        <Metric icon={<Wallet />} label={fr ? "Dépenses" : "المصروفات"} amount={num(tot.expenses)} lang={lang} tone="orange" note={fr ? "Loyer, transport, etc." : "إيجار، نقل، إلخ"} />
+        <Metric icon={<Banknote />} label={fr ? "Bénéfice moins dépenses" : "الربح بعد المصروفات"} amount={num(tot.net_after_expenses)} lang={lang} tone="navy" note={fr ? "Sur les ventes calculables seulement" : "على المبيعات المحسوبة فقط"} />
+      </div>
+      {unknown > 0 && (
+        <div className="info-callout">
+          <AlertTriangle size={20} />
+          <p>
+            <b>{money(unknown, lang)} {fr ? "de ventes n’ont pas de bénéfice calculable." : "من المبيعات لا يمكن حساب ربحها."}</b>
+            {fr
+              ? " Il manque le prix d’achat (produit sans prix d’achat, ou vente directe d’un article hors stock). Ces ventes ne sont PAS comptées dans le bénéfice ci-dessus."
+              : " سعر الشراء مفقود (منتج بلا سعر شراء أو بيع مباشر لمنتج خارج المخزون). هذه المبيعات غير محتسبة في الربح أعلاه."}
+          </p>
+        </div>
+      )}
+      <div className="info-callout">
+        <CircleHelp size={20} />
+        <p>
+          <b>{fr ? "Comment est calculé le bénéfice ?" : "كيف يُحسب الربح؟"}</b>
+          {fr
+            ? " Bénéfice = prix de vente − prix d’achat. Seul le propriétaire connaît le prix d’achat. Les achats de stock ne sont pas des dépenses : ils sont déjà dans le prix d’achat des produits vendus."
+            : " الربح = سعر البيع − سعر الشراء. المالك وحده يعرف سعر الشراء. مشتريات المخزون ليست مصروفات: فهي داخلة في سعر شراء المنتجات المباعة."}
+        </p>
+      </div>
+      <section className="card">
+        <CardTitle title={fr ? `Détail par ${gran.toLowerCase()}` : `التفصيل حسب ${gran}`} />
+        <div className="people-list">
+          {(d.series || []).map((s: any) => (
+            <div className="person-row" key={s.label}>
+              <div className="person-name"><b>{s.label}</b></div>
+              <div><small>{fr ? "Ventes" : "المبيعات"}</small><b>{money(num(s.revenue), lang)}</b></div>
+              <div><small>{fr ? "Bénéfice confirmé" : "الربح المؤكد"}</small><strong>{money(num(s.profit), lang)}</strong></div>
+              <div><small>{fr ? "Sans prix d’achat" : "بلا سعر شراء"}</small><b>{money(num(s.unknown), lang)}</b></div>
+              <div><small>{fr ? "Dépenses" : "المصروفات"}</small><b>{money(num(s.expenses), lang)}</b></div>
+            </div>
+          ))}
+          {(d.series || []).length === 0 && <p className="muted" style={{ padding: 18 }}>{fr ? "Aucune vente sur cette période." : "لا توجد مبيعات في هذه الفترة."}</p>}
+        </div>
+      </section>
+      <section className="card">
+        <CardTitle title={fr ? "Bénéfice par produit" : "الربح لكل منتج"} />
+        <div className="people-list">
+          {(d.products || []).map((r: any) => {
+            const [label, tone] = badge(r.status);
+            return (
+              <div className="person-row" key={`${r.product_id ?? "d"}-${r.name}`}>
+                <div className="person-name">
+                  <b>{r.name}</b>
+                  <small>
+                    {formatNumber(num(r.qty), lang)} {r.unit} · {fr ? "ventes" : "مبيعات"}: {money(num(r.revenue), lang)}
+                    {r.direct ? ` · ${fr ? "vente directe (hors stock)" : "بيع مباشر (خارج المخزون)"}` : ""}
+                  </small>
+                  {r.uses_current_cost && <small>{fr ? "Calculé avec le prix d’achat actuel" : "محسوب بسعر الشراء الحالي"}: {money(num(r.current_cost), lang)}</small>}
+                </div>
+                {r.profit != null ? (
+                  <>
+                    <div><small>{fr ? "Prix d’achat total" : "إجمالي الشراء"}</small><b>{money(num(r.cost), lang)}</b></div>
+                    <div><small>{fr ? "Bénéfice" : "الربح"}</small><strong>{money(num(r.profit), lang)}{r.margin_pct != null ? ` · ${r.margin_pct}%` : ""}</strong></div>
+                  </>
+                ) : (
+                  <div><small>{fr ? "Bénéfice" : "الربح"}</small><b className="danger-text">{r.direct ? (fr ? "Non calculable" : "غير قابل للحساب") : fr ? "Prix d’achat manquant" : "سعر الشراء مفقود"}</b></div>
+                )}
+                {r.status === "PARTIAL" && <small className="danger-text">{money(num(r.revenue_unknown), lang)} {fr ? "sans prix d’achat" : "بلا سعر شراء"}</small>}
+                <span className={`badge ${tone}`}>{label}</span>
+                {!r.direct && r.status !== "OK" && (
+                  <button className="btn small primary" onClick={() => addCost(r)}>
+                    {fr ? "Ajouter le prix d’achat" : "إضافة سعر الشراء"}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {(d.products || []).length === 0 && <p className="muted" style={{ padding: 18 }}>{fr ? "Aucune vente sur cette période." : "لا توجد مبيعات في هذه الفترة."}</p>}
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -3116,6 +3330,69 @@ const parseUnits = (text: string) =>
       return { name, factor: (factor || "").replace(",", ".") };
     });
 
+function PurchasePayFields({ v, setV, set, t, lang, suppliers, total }: any) {
+  const fr = lang === "fr";
+  const { user } = useApp();
+  const status = v.pay_status || "paid";
+  const paidNow = status === "paid" ? total : status === "credit" ? 0 : Math.min(total, Number((v.paid_amount || "").replace(",", ".")) || 0);
+  const remaining = Math.max(0, total - paidNow);
+  const pills: [string, string][] = [
+    ["paid", fr ? "Payé" : "مدفوع"],
+    ["partial", fr ? "Payé en partie" : "مدفوع جزئياً"],
+    ["credit", fr ? "À crédit (rien payé)" : "بالدين (دون دفع)"],
+  ];
+  return (
+    <>
+      <label className="field">
+        <span>{fr ? "Fournisseur" : "المورد"}{remaining > 0 ? " *" : ""}</span>
+        <div className="select-wrap">
+          <select value={v.supplier_id || ""} onChange={set("supplier_id")}>
+            <option value="">{fr ? "— Aucun" : "— بدون"}</option>
+            {(suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {user?.role === "OWNER" && <option value="new">{fr ? "+ Nouveau fournisseur" : "+ مورد جديد"}</option>}
+          </select>
+        </div>
+      </label>
+      {v.supplier_id === "new" && (
+        <div className="form-grid">
+          <Field label={fr ? "Nom du fournisseur" : "اسم المورد"} icon={<UserRound size={18} />} value={v.supplier_name || ""} onChange={set("supplier_name")} />
+          <Field label={t.phone} required={false} icon={<UserRound size={18} />} value={v.supplier_phone || ""} onChange={set("supplier_phone")} />
+        </div>
+      )}
+      {total > 0 && (
+        <>
+          <div className="field">
+            <span>{fr ? "Cet achat est…" : "هذا الشراء…"}</span>
+            <div className="category-pills">
+              {pills.map(([k, l]) => (
+                <button type="button" key={k} className={status === k ? "active" : ""} onClick={() => setV((x: any) => ({ ...x, pay_status: k }))}>{l}</button>
+              ))}
+            </div>
+          </div>
+          {status === "partial" && (
+            <Field label={fr ? "Montant payé maintenant" : "المبلغ المدفوع الآن"} type="number" step="0.01" icon={<Banknote size={18} />} value={v.paid_amount || ""} onChange={set("paid_amount")} />
+          )}
+          {status !== "credit" && (
+            <label className="field">
+              <span>{t.payment}</span>
+              <div className="select-wrap">
+                <select value={v.method} onChange={set("method")}>
+                  {PAY_METHODS(t).map((m) => <option key={m[0]} value={m[0]}>{m[1]}</option>)}
+                </select>
+              </div>
+            </label>
+          )}
+          <p className="muted">
+            <b>{fr ? "Total achat" : "إجمالي الشراء"}: {money(total, lang)}</b>
+            {" · "}{fr ? "Payé" : "مدفوع"}: {money(paidNow, lang)}
+            {" · "}{fr ? "Reste à payer au fournisseur" : "المتبقي للمورد"}: <b>{money(remaining, lang)}</b>
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
 function FormModal({ type, t, lang, close, notify, setModal }: any) {
   const { user, refresh } = useApp();
   const fr = lang === "fr";
@@ -3145,7 +3422,29 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
   const set = (k: string) => (e: any) => setV((x) => ({ ...x, [k]: e.target.value }));
   const { data: prods } = useFetch<any[]>(type === "receive" ? "/products" : null);
   const prod = type === "receive" ? (prods || []).find((p) => String(p.id) === v.product_id) : null;
+  const { data: suppliers } = useFetch<any[]>(type === "receive" || type === "complete_receipt" ? "/suppliers" : null);
+  const qn = type === "complete_receipt" ? num(ctx.receipt?.unit_qty) : Number((v.qty || "").replace(",", ".")) || 0;
+  const purchaseTotal = Math.round(Number(v.cost || 0) * qn * 100) / 100;
+  const ensureSupplier = async (): Promise<number | null> => {
+    if (v.supplier_id === "new") {
+      const s = await api.post("/suppliers", { name: v.supplier_name, phone: v.supplier_phone || null });
+      return s.id;
+    }
+    return v.supplier_id ? Number(v.supplier_id) : null;
+  };
+  const payFields = (total: number) => {
+    const st = v.pay_status || "paid";
+    if (st === "partial") {
+      const p = Number((v.paid_amount || "").replace(",", ".")) || 0;
+      if (p <= 0 || p >= total)
+        throw new Error(fr ? "Le montant payé doit être entre 0 et le total (sinon choisissez « Payé » ou « À crédit »)." : "يجب أن يكون المبلغ المدفوع بين 0 والإجمالي.");
+      return { pay_method: v.method, paid_amount: String(p) };
+    }
+    return { pay_method: st === "credit" ? "credit" : v.method };
+  };
   const titles: Record<string, string> = {
+    adjust: fr ? "Corriger le stock" : "تصحيح المخزون",
+        complete_receipt: fr ? "Compléter l’achat (prix et paiement)" : "إكمال الشراء (السعر والدفع)",
     expense: t.addExpense, debt: t.addDebt, payment: t.recordPayment,
     product: editing ? (fr ? "Modifier le produit" : "تعديل المنتج") : t.addProduct,
     quick: fr ? "Vente directe" : "بيع مباشر", receive: fr ? "Réception de stock" : "استلام بضاعة",
@@ -3180,8 +3479,24 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
             initial_stock_unit: st && Number(st) > 0 && v.stock_unit ? v.stock_unit : null,
           });
         }
+            } else if (type === "adjust") {
+        await api.post("/stock/adjust", {
+          product_id: ctx.product.id,
+          new_qty_base: (v.new_qty || "").replace(",", "."),
+          reason: v.reason,
+          admin_password: v.admin_password,
+        });
+        msg = fr ? "Stock corrigé" : "تم تصحيح المخزون";
       } else if (type === "receive") {
-        await api.post("/stock/receive", { product_id: Number(v.product_id), unit_name: v.unit || null, quantity: v.qty, unit_cost: v.cost || null });
+        const body: any = { product_id: Number(v.product_id), unit_name: v.unit || null, quantity: v.qty };
+        const sid = await ensureSupplier();
+        if (sid) body.supplier_id = sid;
+        if (isOwner && v.cost) Object.assign(body, { unit_cost: v.cost }, payFields(purchaseTotal));
+        await api.post("/stock/receive", body);
+      } else if (type === "complete_receipt") {
+        const sid = await ensureSupplier();
+        await api.post(`/stock/receipts/${ctx.receipt.id}/complete`, { unit_cost: v.cost, supplier_id: sid, ...payFields(purchaseTotal) });
+        msg = fr ? "Achat enregistré" : "تم تسجيل الشراء";
       } else if (type === "quick") {
         const inv = await api.post("/invoices", { payment_method: v.method, lines: [{ label: v.label || null, unit_name: v.unit || "pièce", quantity: v.qty, unit_price: v.price }] });
         receiptStore.invoice = inv;
@@ -3241,10 +3556,13 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
       </div>
     </label>
   );
-  const pw = (label?: string) => (
-    <Field label={label || (fr ? "Mot de passe administrateur" : "كلمة مرور المدير")} type="password" placeholder="••••••••" icon={<ShieldCheck size={18} />} value={v.admin_password || ""} onChange={set("admin_password")} />
+    const pw = (label?: string, required = true) => (
+    <>
+      <Field label={label || (fr ? "Mot de passe administrateur" : "كلمة مرور المدير")} type="password" placeholder="••••••••" required={required} icon={<ShieldCheck size={18} />} value={v.admin_password || ""} onChange={set("admin_password")} />
+      <p className="muted">{fr ? "C’est le mot de passe administrateur créé à l’ouverture de la boutique, différent du mot de passe de connexion." : "هي كلمة مرور المدير التي أنشئت عند فتح المتجر، وتختلف عن كلمة مرور الدخول."}</p>
+    </>
   );
-  const Icon = type === "expense" ? Wallet : type === "product" || type === "receive" ? Package : type === "quick" ? ShoppingCart : type === "void" || type === "adminpw" ? ShieldCheck : Users;
+  const Icon = type === "expense" ? Wallet : type === "product" ||type === "receive" || type === "adjust" || type === "complete_receipt" ? Package : type === "quick" ? ShoppingCart : type === "void" || type === "adminpw" ? ShieldCheck : Users;
   return (
     <div className="modal-layer">
       <div className="modal-backdrop" onClick={close} />
@@ -3335,7 +3653,7 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                 />
               )}
               <div className="form-grid">
-                <MoneyField label={fr ? "Coût d’achat (par unité de base)" : "تكلفة الشراء"} required={false} icon={<Banknote size={18} />} value={v.cost || ""} onChange={(x: string) => setV((s) => ({ ...s, cost: x }))} />
+                {isOwner && <MoneyField label={fr ? "Coût d’achat (par unité de base)" : "تكلفة الشراء"} required={false} icon={<Banknote size={18} />} value={v.cost || ""} onChange={(x: string) => setV((s) => ({ ...s, cost: x }))} />}
                 <Field label={fr ? "Seuil stock bas" : "حد المخزون المنخفض"} type="number" step="0.001" icon={<AlertTriangle size={18} />} value={v.threshold || ""} onChange={set("threshold")} />
               </div>
               {!editing && (
@@ -3365,7 +3683,7 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                 <p className="muted">{fr ? "Le prix de vente ne pourra plus être changé que par le propriétaire (mot de passe administrateur)." : "لن يتمكن من تغيير سعر البيع بعد ذلك إلا المالك (بكلمة مرور المدير)."}</p>
               )}
               <Field label={fr ? "Catégorie" : "الفئة"} required={false} icon={<Box size={18} />} value={v.category || ""} onChange={set("category")} />
-              {editing && pw()}
+              {editing && pw(fr ? "Mot de passe administrateur (seulement si prix, coût ou unités changent)" : "كلمة مرور المدير (فقط عند تغيير السعر أو التكلفة أو الوحدات)", false)}
             </>
           )}
           
@@ -3402,7 +3720,13 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                   }}
                 />
               )}
-              <MoneyField label={fr ? "Coût d’achat par unité reçue" : "تكلفة الشراء لكل وحدة"} required={false} icon={<Banknote size={18} />} value={v.cost || ""} onChange={(x: string) => setV((s) => ({ ...s, cost: x }))} />
+              {isOwner ? (
+                <MoneyField label={fr ? "Coût d’achat par unité reçue (propriétaire seulement)" : "تكلفة الشراء لكل وحدة (للمالك فقط)"} required={false} icon={<Banknote size={18} />} value={v.cost || ""} onChange={(x: string) => setV((s) => ({ ...s, cost: x }))} />
+              ) : (
+                <p className="muted">{fr ? "Seul le propriétaire entre le prix d’achat. Cette réception sera marquée « prix d’achat à compléter »." : "المالك وحده يدخل سعر الشراء. سيتم تعليم هذا الاستلام «سعر الشراء بحاجة للإكمال»."}</p>
+              )}
+              {isOwner && !v.cost && <p className="muted">{fr ? "Prix d’achat laissé vide : il restera « à compléter » (jamais considéré comme 0)." : "سعر الشراء فارغ: سيبقى «بحاجة للإكمال» ولن يُعتبر صفراً."}</p>}
+              <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={isOwner ? purchaseTotal : 0} />
               {prod && (() => {
                 const q = Number((v.qty || "").replace(",", ".")) || 0;
                 const f = Number(prod.units.find((u: any) => u.name === (v.unit || prod.base_unit))?.factor) || 1;
@@ -3421,8 +3745,28 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
               </button>
             </>
           )}
+          {type === "complete_receipt" && (
+            <>
+              <p className="muted">
+                <b>{ctx.receipt?.product}</b> · {formatNumber(num(ctx.receipt?.unit_qty), lang)} {ctx.receipt?.unit_name} · {fr ? "reçu par" : "استلمه"} {ctx.receipt?.received_by}
+              </p>
+              <MoneyField label={fr ? `Prix d’achat par ${ctx.receipt?.unit_name || "unité"}` : "سعر الشراء لكل وحدة"} icon={<Banknote size={18} />} value={v.cost || ""} onChange={(x: string) => setV((s) => ({ ...s, cost: x }))} />
+              <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={purchaseTotal} />
+            </>
+          )}
 
-
+          {type === "adjust" && (
+            <>
+              <p className="muted">
+                <b>{(lang === "ar" && ctx.product?.name_ar) || ctx.product?.name_fr}</b>
+                {" · "}{fr ? "Stock actuel (système)" : "المخزون الحالي"}: <b>{formatNumber(num(ctx.product?.stock_qty), lang)} {ctx.product?.base_unit}</b>
+              </p>
+              <Field label={fr ? `Quantité réellement comptée (en ${ctx.product?.base_unit})` : "الكمية المعدودة فعلياً"} type="number" step="0.001" icon={<Box size={18} />} value={v.new_qty || ""} onChange={set("new_qty")} />
+              <Field label={fr ? "Raison (obligatoire)" : "السبب (إلزامي)"} icon={<FileText size={18} />} value={v.reason || ""} onChange={set("reason")} />
+              {pw()}
+              <p className="muted">{fr ? "L’ancienne et la nouvelle quantité sont enregistrées dans l’historique. Rien n’est effacé." : "تُسجَّل الكمية القديمة والجديدة في السجل ولا يُحذف شيء."}</p>
+            </>
+          )}
           {type === "quick" && (
             <>
               <Field label={fr ? "Article" : "المنتج"} required={false} placeholder="Article Divers" icon={<FileText size={18} />} value={v.label} onChange={set("label")} />
@@ -3753,7 +4097,9 @@ function formatDate(lang: Lang) {
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date(2026, 4, 14));
+  }).format(new Date());
 }
-
+export { api, errMsg, money, num, waitForServer }; // along with your existing exports in App.tsx
+export { AppCtx, modalStore, receiptStore, useApp, useFetch };
 export default App;
+ 

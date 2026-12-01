@@ -15,8 +15,7 @@ from .db import get_engine, session_factory
 from .errors import ApiError, api_error_handler
 from .migrate import upgrade
 from .models import User
-from .routers import admin, auth, backup, catalog, finance, reports, sales, users
-
+from .routers import admin, auth, backup, catalog, finance, profit, reports, sales, users
 
 def ensure_dds_admin() -> None:
     """Create the platform admin once. Password comes from DDS_ADMIN_PASSWORD or is generated and
@@ -60,7 +59,7 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok", "version": config.APP_VERSION}
 
-    for r in (auth, users, catalog, sales, finance, reports, backup, admin):
+    for r in (auth, users, catalog, sales, finance, reports, backup, admin, profit):
         app.include_router(r.router, prefix=config.API_PREFIX)
 
     # Serve the built React app when packaged (Electron loads http://127.0.0.1:PORT/)

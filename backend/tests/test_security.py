@@ -46,9 +46,10 @@ def test_worker_can_create_product_but_cannot_delete_or_reprice_it(shop):
         "name_fr": "Savon",
         "base_unit": "Pièce",
         "price": "250",
-        "cost": "150",
+
         "initial_stock": "10",
     }
+    assert shop.call("POST", "/products", wtok, json={**body, "name_fr": "Savon X", "cost": "150"}).status_code == 403
     r = shop.call("POST", "/products", wtok, json=body)
     assert r.status_code == 200, r.text
     assert "cost" not in r.json()  # cost stays hidden from workers
@@ -112,92 +113,64 @@ def test_owner_price_change_needs_admin_password(shop):
     assert "PRODUCT_PRICE_CHANGED" in actions and "ADMIN_PW_FAILED" in actions
 
 
-def test_worker_stock_receive_cost_is_allowed_audited_and_never_touches_selling_price(
-    shop,
-):
+def test_worker_cannot_enter_cost_owner_completes_it_and_selling_price_is_untouched(shop):
     p = shop.product("Riz", base="Kg", price="750", cost="500", stock="10")
     wtok, _ = shop.worker()
-    r = shop.call(
-        "POST",
-        "/stock/receive",
-        wtok,
-        json={"product_id": p["id"], "quantity": "10", "unit_cost": "600"},
-    )
+    # a worker can never type a purchase price
+    r = shop.call("POST", "/stock/receive", wtok,
+                  json={"product_id": p["id"], "quantity": "10", "unit_cost": "600"})
+    assert r.status_code == 403 and shop.stock(p["id"]) == 10
+    # without a price the receipt is accepted and marked "to complete"
+    r = shop.call("POST", "/stock/receive", wtok, json={"product_id": p["id"], "quantity": "10"})
     assert r.status_code == 201 and shop.stock(p["id"]) == 20
     row = shop.call("GET", "/products").json()[0]
-    assert (
-        D(row["price"]) == 750 and D(row["cost"]) == 550
-    )  # weighted average (10@500 + 10@600)
+    assert D(row["price"]) == 750 and D(row["cost"]) == 500  # nothing invented
     assert shop.call("GET", "/products", wtok).json()[0].get("cost") is None
+    rec = shop.call("GET", "/stock/receipts").json()[0]
+    assert rec["status"] == "TO_COMPLETE"
+    # the owner enters the price later: weighted average (10@500 + 10@600)
+    ok = shop.call("POST", f"/stock/receipts/{rec['id']}/complete",
+                   json={"unit_cost": "600", "pay_method": "cash"})
+    assert ok.status_code == 200, ok.text
+    row = shop.call("GET", "/products").json()[0]
+    assert D(row["price"]) == 750 and D(row["cost"]) == 550
     actions = [a["action"] for a in shop.call("GET", "/admin/audit").json()["items"]]
-    assert "STOCK_RECEIVED_COST" in actions
+    assert "PRODUCT_COST_CHANGED" in actions and "STOCK_PURCHASE_COMPLETED" in actions
     # paying the supplier stays owner-only
-    r = shop.call(
-        "POST",
-        "/stock/receive",
-        wtok,
-        json={
-            "product_id": p["id"],
-            "quantity": "1",
-            "unit_cost": "600",
-            "pay_method": "cash",
-        },
-    )
+    r = shop.call("POST", "/stock/receive", wtok,
+                  json={"product_id": p["id"], "quantity": "1", "pay_method": "cash"})
     assert r.status_code == 403
     deny, _ = shop.worker(receive=False, name="Oumar")
-    assert (
-        shop.call(
-            "POST",
-            "/stock/receive",
-            deny,
-            json={"product_id": p["id"], "quantity": "1"},
-        ).status_code
-        == 403
-    )
-
+    assert shop.call("POST", "/stock/receive", deny,
+                     json={"product_id": p["id"], "quantity": "1"}).status_code == 403
 
 def test_worker_receives_cartons_converted_and_sells_immediately(shop):
     p = shop.product(
         "Eau", base="Bouteille", price="100", units=[{"name": "Carton", "factor": "12"}]
     )
     wtok, _ = shop.worker()
-    r = shop.call(
-        "POST",
-        "/stock/receive",
-        wtok,
-        json={
-            "product_id": p["id"],
-            "unit_name": "Carton",
-            "quantity": "2",
-            "unit_cost": "1200",
-        },
-    )
+    r = shop.call("POST", "/stock/receive", wtok,
+                  json={"product_id": p["id"], "unit_name": "Carton", "quantity": "2"})
     assert r.status_code == 201, r.text
     assert D(r.json()["added_base_qty"]) == 24 and shop.stock(p["id"]) == 24
     row = shop.call("GET", "/products").json()[0]
-    assert (
-        D(row["price"]) == 100 and D(row["cost"]) == 100
-    )  # 1200 per carton / 12 bottles
+    assert D(row["price"]) == 100 and D(row["cost"]) == 0  # purchase price still unknown
+    # the owner enters it later: 1200 per carton / 12 bottles = 100 per bottle
+    rid = shop.call("GET", "/stock/receipts").json()[0]["id"]
+    ok = shop.call("POST", f"/stock/receipts/{rid}/complete",
+                   json={"unit_cost": "1200", "pay_method": "cash"})
+    assert ok.status_code == 200, ok.text
+    row = shop.call("GET", "/products").json()[0]
+    assert D(row["price"]) == 100 and D(row["cost"]) == 100
     # immediately sellable by the carton, at the catalogue price (12 x 100)
-    inv = shop.call(
-        "POST",
-        "/invoices",
-        wtok,
-        json={
-            "lines": [{"product_id": p["id"], "unit_name": "Carton", "quantity": "1"}]
-        },
-    )
+    inv = shop.call("POST", "/invoices", wtok,
+                    json={"lines": [{"product_id": p["id"], "unit_name": "Carton", "quantity": "1"}]})
     assert inv.status_code == 201 and D(inv.json()["total"]) == 1200
     assert shop.stock(p["id"]) == 12
     # a worker still cannot redefine units or prices
-    r = shop.call(
-        "PATCH",
-        f"/products/{p['id']}",
-        wtok,
-        json={"units": [{"name": "Carton", "factor": "6"}]},
-    )
+    r = shop.call("PATCH", f"/products/{p['id']}", wtok,
+                  json={"units": [{"name": "Carton", "factor": "6"}]})
     assert r.status_code == 403
-
 
 def test_worker_can_add_new_packaging_but_not_edit_existing(shop):
     p = shop.product(

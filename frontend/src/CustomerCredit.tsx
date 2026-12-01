@@ -1,25 +1,30 @@
-import { useMemo, useState } from "react";
-import { AlertTriangle, Banknote, Check, Plus, Trash2, Users, X } from "lucide-react";
-import { api, errMsg, num } from "./api";
-import { modalStore, receiptStore, useApp, useFetch } from "./ctx";
+import { useState } from "react";
+import { AlertTriangle, Banknote, Plus, X } from "lucide-react";
+import { api, errMsg, money, num, useApp, useFetch, modalStore } from "./App";
 
-type Lang = "fr" | "ar";
-const fmt = (v: number, lang: Lang) =>
-  `${new Intl.NumberFormat(lang === "ar" ? "ar-MA" : "fr-FR", { maximumFractionDigits: 0 }).format(v)} FCFA`;
-const money = (v: number, lang: Lang) => (lang === "ar" ? `\u2066${fmt(v, lang)}\u2069` : fmt(v, lang));
-const METHODS = (fr: boolean): [string, string][] => [
+const DEPOSIT_METHODS = (fr: boolean): [string, string][] => [
   ["cash", fr ? "Espèces" : "نقداً"],
   ["orange", "Orange Money"],
   ["moov", "Moov Money"],
   ["wave", "Wave"],
 ];
-
-/** Staff screen (workers + owner): customers who owe the shop, and advances the shop holds. Record-only. */
 export function CustomerCreditPage({ t, lang, setModal }: any) {
+  const { user, refresh } = useApp();
   const fr = lang === "fr";
+  const isOwner = user?.role === "OWNER";
   const [tab, setTab] = useState<"credits" | "deposits">("credits");
+  const [selectedCust, setSelectedCust] = useState<number | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<any>(null);
+  const [cancelPw, setCancelPw] = useState("");
+  const [cancelMethod, setCancelMethod] = useState("cash");
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelErr, setCancelErr] = useState("");
+  const [cancelBusy, setCancelBusy] = useState(false);
+
   const { data: debts } = useFetch<any>("/finance/debts?direction=RECEIVABLE");
   const { data: accounts } = useFetch<any[]>("/finance/customer-accounts");
+  const { data: history } = useFetch<any>(selectedCust ? `/finance/customers/${selectedCust}/history` : null);
+
   const credits = debts?.items || [];
   const held = (accounts || []).filter((a) => num(a.deposit_balance) > 0);
   const totalHeld = held.reduce((s, a) => s + num(a.deposit_balance), 0);
@@ -27,6 +32,40 @@ export function CustomerCreditPage({ t, lang, setModal }: any) {
     modalStore.data = null;
     setModal(type);
   };
+
+  const kindLabel = (k: string) =>
+    ({
+      DEPOSIT: fr ? "Avance reçue" : "سلفة مستلمة",
+      APPLY: fr ? "Utilisée sur commande" : "مستخدمة في طلب",
+      CANCEL: fr ? "Avance annulée" : "سلفة ملغاة",
+      REFUND: fr ? "Remboursée" : "مستردة",
+      VOID_RETURN: fr ? "Restituée (annulation facture)" : "مُعادة (إلغاء فاتورة)",
+    } as Record<string, string>)[k] || k;
+
+  const submitCancel = async (e: any) => {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    setCancelBusy(true);
+    setCancelErr("");
+    try {
+      await api.post("/finance/customer-deposits/cancel", {
+        customer_id: cancelTarget.customer_id,
+        entry_id: cancelTarget.entry_id || null,
+        method: cancelMethod,
+        reason: cancelReason || null,
+        admin_password: cancelPw,
+      });
+      setCancelTarget(null);
+      setCancelPw("");
+      setCancelReason("");
+      refresh();
+    } catch (x) {
+      setCancelErr(errMsg(x));
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
   return (
     <>
       <div className="page-heading row">
@@ -113,6 +152,30 @@ export function CustomerCreditPage({ t, lang, setModal }: any) {
                   <small>{fr ? "Avance détenue" : "السلفة المحفوظة"}</small>
                   <strong>{money(num(a.deposit_balance), lang)}</strong>
                 </div>
+                <div className="action-group">
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    onClick={() => setSelectedCust(selectedCust === a.customer_id ? null : a.customer_id)}
+                  >
+                    {fr ? "Historique" : "السجل"}
+                  </button>
+                  {isOwner && num(a.deposit_balance) > 0 && (
+                    <button
+                      type="button"
+                      className="btn small secondary"
+                      onClick={() => {
+                        setCancelTarget({ customer_id: a.customer_id, name: a.name, avail: num(a.deposit_balance) });
+                        setCancelMethod("cash");
+                        setCancelPw("");
+                        setCancelReason("");
+                        setCancelErr("");
+                      }}
+                    >
+                      {fr ? "Annuler l’avance" : "إلغاء السلفة"}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           {((tab === "credits" && credits.length === 0) || (tab === "deposits" && held.length === 0)) && (
@@ -122,198 +185,55 @@ export function CustomerCreditPage({ t, lang, setModal }: any) {
           )}
         </div>
       </section>
-    </>
-  );
-}
-
-type CLine = { pid: string; unit: string; qty: string };
-
-/** Modal for type "credit" (customer takes items on credit) and "deposit" (customer leaves money). */
-export function CustomerCreditModal({ type, t, lang, close, notify, setModal }: any) {
-  const { refresh } = useApp();
-  const fr = lang === "fr";
-  const isCredit = type === "credit";
-  const [v, setV] = useState<Record<string, string>>({ method: "cash" });
-  const [lines, setLines] = useState<CLine[]>([{ pid: "", unit: "", qty: "1" }]);
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const { data: custs } = useFetch<any[]>("/customers");
-  const { data: prods } = useFetch<any[]>(isCredit ? "/products" : null);
-  const set = (k: string) => (e: any) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const patchLine = (i: number, p: Partial<CLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
-
-  const priced = useMemo(
-    () =>
-      lines.map((l) => {
-        const p = (prods || []).find((x) => String(x.id) === l.pid);
-        const u = p?.units.find((x: any) => x.name === (l.unit || p.base_unit));
-        return { p, price: num(u?.price), total: num(u?.price) * num(String(l.qty).replace(",", ".")) };
-      }),
-    [lines, prods],
-  );
-  const total = priced.reduce((s, x) => s + x.total, 0);
-
-  const submit = async (e: any) => {
-    e.preventDefault();
-    setBusy(true);
-    setErr("");
-    try {
-      const who = v.customer_id
-        ? { customer_id: Number(v.customer_id) }
-        : { customer_name: (v.person || "").trim(), customer_phone: (v.phone || "").trim() };
-      if (isCredit) {
-        const body: any = {
-          ...who,
-          lines: lines.filter((l) => l.pid).map((l) => ({ product_id: Number(l.pid), unit_name: l.unit || null, quantity: String(l.qty).replace(",", ".") })),
-          paid_amount: v.paid || null,
-          paid_method: v.method,
-          note: v.note || null,
-        };
-        const res = await api.post("/finance/customer-credit", body);
-        receiptStore.invoice = res.invoice;
-        refresh();
-        notify(fr ? "Crédit enregistré" : "تم تسجيل الدين");
-        setModal("receipt");
-        return;
-      }
-      await api.post("/finance/customer-deposits", { ...who, amount: v.amount, method: v.method, note: v.note || null });
-      refresh();
-      notify(fr ? "Avance enregistrée" : "تم تسجيل السلفة");
-      close();
-    } catch (x) {
-      setErr(errMsg(x));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const field = (label: string, key: string, props: any = {}) => (
-    <label className="field">
-      <span>{label}</span>
-      <div className="input-wrap">
-        <input required value={v[key] || ""} onChange={set(key)} {...props} />
-      </div>
-    </label>
-  );
-
-  return (
-    <div className="modal-layer">
-      <div className="modal-backdrop" onClick={close} />
-      <div className="modal">
-        <div className="modal-head">
-          <div>
-            <span>
-              <Users />
-            </span>
-            <h2>{isCredit ? (fr ? "Crédit client" : "دين عميل") : fr ? "Avance / dépôt client" : "سلفة / وديعة عميل"}</h2>
+      {tab === "deposits" && selectedCust && history && (
+        <section className="card">
+          <div className="card-title">
+            <h3>
+              {fr ? "Historique des avances · " : "سجل السلف · "}
+              {history.customer?.name}
+            </h3>
           </div>
-          <button onClick={close}>
-            <X />
-          </button>
-        </div>
-        <form onSubmit={submit}>
-          <label className="field">
-            <span>{fr ? "Client" : "العميل"}</span>
-            <div className="select-wrap">
-              <select value={v.customer_id || ""} onChange={set("customer_id")}>
-                <option value="">{fr ? "+ Nouveau client" : "+ عميل جديد"}</option>
-                {(custs || []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {c.phone ? ` · ${c.phone}` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </label>
-          {!v.customer_id && (
-            <div className="form-grid">
-              {field(fr ? "Nom" : "الاسم", "person")}
-              {field(fr ? "Téléphone" : "الهاتف", "phone", { inputMode: "tel" })}
-            </div>
-          )}
-          {isCredit ? (
-            <>
-              {lines.map((l, i) => {
-                const p = priced[i].p;
-                return (
-                  <div key={i} className="form-grid" style={{ alignItems: "end" }}>
-                    <label className="field">
-                      <span>{fr ? "Article pris" : "المنتج"}</span>
-                      <div className="select-wrap">
-                        <select required={i === 0} value={l.pid} onChange={(e) => patchLine(i, { pid: e.target.value, unit: "" })}>
-                          <option value="">—</option>
-                          {(prods || []).map((x) => (
-                            <option key={x.id} value={x.id} disabled={num(x.stock_qty) <= 0}>
-                              {x.name_fr} ({num(x.stock_qty)} {x.base_unit})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </label>
-                    <div style={{ display: "flex", gap: 6, alignItems: "end" }}>
-                      <label className="field" style={{ flex: 1 }}>
-                        <span>{fr ? "Qté" : "الكمية"}</span>
-                        <div className="input-wrap">
-                          <input required inputMode="decimal" value={l.qty} onChange={(e) => patchLine(i, { qty: e.target.value })} />
-                        </div>
-                      </label>
-                      {p && (
-                        <div className="select-wrap" style={{ flex: 1 }}>
-                          <select value={l.unit || p.base_unit} onChange={(e) => patchLine(i, { unit: e.target.value })}>
-                            {p.units.map((u: any) => (
-                              <option key={u.name} value={u.name}>
-                                {u.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      {lines.length > 1 && (
-                        <button type="button" className="icon-only" aria-label="remove" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-              <button type="button" className="btn small secondary" onClick={() => setLines((ls) => [...ls, { pid: "", unit: "", qty: "1" }])}>
-                <Plus size={15} />
-                {fr ? "Ajouter un article" : "إضافة منتج"}
+          <div className="people-list">
+            {(history.deposits || []).map((e: any) => (
+              <div className="person-row" key={e.id}>
+                <div className="person-name">
+                  <b>{kindLabel(e.kind)}</b>
+                  <small>
+                    {new Date(e.created_at).toLocaleString(lang === "ar" ? "ar-MA" : "fr-FR")} · {e.by}
+                    {e.note ? ` · ${e.note}` : ""}
+                  </small>
+                </div>
+                <strong>{money(num(e.amount), lang)}</strong>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {cancelTarget && (
+        <div className="modal-layer">
+          <div className="modal-backdrop" onClick={() => setCancelTarget(null)} />
+          <div className="modal">
+            <div className="modal-head">
+              <div>
+                <span>
+                  <AlertTriangle />
+                </span>
+                <h2>{fr ? "Annuler l’avance inutilisée" : "إلغاء السلفة غير المستخدمة"}</h2>
+              </div>
+              <button onClick={() => setCancelTarget(null)}>
+                <X />
               </button>
+            </div>
+            <form onSubmit={submitCancel}>
               <p className="muted">
-                {fr ? "Total à crédit" : "إجمالي الدين"}: <b>{money(total, lang)}</b>
+                <b>{cancelTarget.name}</b> · {fr ? "Avance disponible" : "السلفة المتاحة"}:{" "}
+                <b>{money(cancelTarget.avail, lang)}</b>
               </p>
-              {field(fr ? "Acompte versé (optionnel)" : "دفعة مقدمة (اختياري)", "paid", { type: "number", step: "0.01", required: false })}
-              {v.paid && (
-                <label className="field">
-                  <span>{t.payment}</span>
-                  <div className="select-wrap">
-                    <select value={v.method} onChange={set("method")}>
-                      {METHODS(fr).map((m) => (
-                        <option key={m[0]} value={m[0]}>
-                          {m[1]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </label>
-              )}
-              <p className="muted">
-                {fr
-                  ? "Le stock baisse, le reçu est imprimable. Le prix du catalogue est utilisé ; seul le propriétaire peut le modifier."
-                  : "ينقص المخزون ويمكن طباعة الإيصال. يُستخدم سعر الكتالوج، ولا يغيّره إلا المالك."}
-              </p>
-            </>
-          ) : (
-            <>
-              {field(t.amount, "amount", { type: "number", step: "0.01", placeholder: "0" })}
               <label className="field">
-                <span>{t.payment}</span>
+                <span>{fr ? "Mode de remboursement" : "طريقة الاسترداد"}</span>
                 <div className="select-wrap">
-                  <select value={v.method} onChange={set("method")}>
-                    {METHODS(fr).map((m) => (
+                  <select value={cancelMethod} onChange={(e) => setCancelMethod(e.target.value)}>
+                    {DEPOSIT_METHODS(fr).map((m: [string, string]) => (
                       <option key={m[0]} value={m[0]}>
                         {m[1]}
                       </option>
@@ -321,31 +241,36 @@ export function CustomerCreditModal({ type, t, lang, close, notify, setModal }: 
                   </select>
                 </div>
               </label>
-              <p className="muted">
-                {fr
-                  ? "L’argent est encaissé mais n’est pas une vente : il reste au client et peut être utilisé pour payer ses crédits."
-                  : "يدخل المبلغ إلى الصندوق لكنه ليس بيعاً: يبقى للعميل ويمكن استخدامه لسداد ديونه."}
-              </p>
-            </>
-          )}
-          {field(fr ? "Note (optionnel)" : "ملاحظة (اختياري)", "note", { required: false })}
-          {err && (
-            <p className="form-error">
-              <AlertTriangle size={15} />
-              {err}
-            </p>
-          )}
-          <div className="modal-actions">
-            <button type="button" className="btn secondary" onClick={close}>
-              {t.back}
-            </button>
-            <button className="btn primary" disabled={busy}>
-              {t.save}
-              <Check size={17} />
-            </button>
+              <label className="field">
+                <span>{fr ? "Motif (optionnel)" : "السبب (اختياري)"}</span>
+                <div className="input-wrap">
+                  <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+                </div>
+              </label>
+              <label className="field">
+                <span>{fr ? "Mot de passe administrateur" : "كلمة مرور المدير"}</span>
+                <div className="input-wrap">
+                  <input type="password" required value={cancelPw} onChange={(e) => setCancelPw(e.target.value)} />
+                </div>
+              </label>
+              {cancelErr && (
+                <p className="form-error">
+                  <AlertTriangle size={15} />
+                  {cancelErr}
+                </p>
+              )}
+              <div className="modal-actions">
+                <button type="button" className="btn secondary" onClick={() => setCancelTarget(null)}>
+                  {t.back}
+                </button>
+                <button className="btn primary" disabled={cancelBusy}>
+                  {fr ? "Confirmer l’annulation" : "تأكيد الإلغاء"}
+                </button>
+              </div>
+            </form>
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      )}
+    </>
   );
 }

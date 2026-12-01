@@ -132,6 +132,8 @@ def create_product(
     cost = q2(D(body.cost, "coût"))
     if price < 0 or cost < 0:
         raise ApiError(422, "INVALID_NUMBER", "Prix/coût invalide.")
+    if user.role != "OWNER" and cost > 0:
+        raise ApiError(403, "WORKER_FORBIDDEN", "Le prix d'achat est réservé au propriétaire.")
     has_initial = body.initial_stock not in (None, "", 0, "0")
     if has_initial and user.role == "WORKER" and not user.can_receive_stock:
         raise ApiError(
@@ -183,6 +185,7 @@ def create_product(
             body.initial_stock_unit or p.base_unit,
             body.initial_stock,
             note="Stock initial",
+            initial=True,
         )
     return product_out(p, show_cost=user.role == "OWNER")
 
@@ -195,7 +198,6 @@ def update_product(
     user: User = Depends(security.current_user),
 ):
     data = body.model_dump(exclude_unset=True)
-    touches_money = any(k in data for k in ("price", "cost", "units"))
     if user.role != "OWNER":
         raise ApiError(
             403,
@@ -205,29 +207,37 @@ def update_product(
     p = db.get(Product, pid)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
-    if (
-        touches_money
-    ):  # even the owner needs the separate admin password to change prices/costs
-        security.verify_admin_password(db, user, data.get("admin_password"))
-    changes = {}
-    if "price" in data and data["price"] is not None:
-        new = q2(D(data["price"], "prix"))
-        if new < 0:
-            raise ApiError(422, "INVALID_NUMBER", "Prix invalide.")
-        if new != p.price:
-            changes["price"] = [str(p.price), str(new)]
-            p.price = new
-    if "cost" in data and data["cost"] is not None:
-        new = q2(D(data["cost"], "coût"))
-        if new != p.cost:
-            changes["cost"] = [str(p.cost), str(new)]
-            p.cost = new
+
+    # What REALLY changes? The admin password is needed only if price, cost or packagings change.
+    new_price = q2(D(data["price"], "prix")) if data.get("price") is not None else None
+    new_cost = q2(D(data["cost"], "coût")) if data.get("cost") is not None else None
+    if (new_price is not None and new_price < 0) or (new_cost is not None and new_cost < 0):
+        raise ApiError(422, "INVALID_NUMBER", "Prix/coût invalide.")
+    new_defs = None
     if body.units is not None:
-        defs = validate_unit_defs(p.base_unit, [u.model_dump() for u in body.units])
-        changes["units"] = [f"{d['name']}={d['factor']}" for d in defs]
+        new_defs = validate_unit_defs(p.base_unit, [u.model_dump() for u in body.units])
+    price_changed = new_price is not None and new_price != p.price
+    cost_changed = new_cost is not None and new_cost != p.cost
+    units_changed = False
+    if new_defs is not None:
+        old = sorted((u.name.strip().casefold(), u.factor, u.price) for u in p.units)
+        new = sorted((d["name"].strip().casefold(), d["factor"], d["price"]) for d in new_defs)
+        units_changed = old != new
+    if price_changed or cost_changed or units_changed:
+        security.verify_admin_password(db, user, data.get("admin_password"))
+
+    changes = {}
+    if price_changed:
+        changes["price"] = [str(p.price), str(new_price)]
+        p.price = new_price
+    if cost_changed:
+        changes["cost"] = [str(p.cost), str(new_cost)]
+        p.cost = new_cost
+    if units_changed:
+        changes["units"] = [f"{d['name']}={d['factor']}" for d in new_defs]
         p.units.clear()
         db.flush()
-        p.units.extend(ProductUnit(**d) for d in defs)
+        p.units.extend(ProductUnit(**d) for d in new_defs)
     for f in ("name_fr", "name_ar", "category", "barcode", "color", "active"):
         if f in data and data[f] is not None:
             setattr(p, f, data[f])
@@ -247,7 +257,6 @@ def update_product(
         )
     return product_out(p, show_cost=True)
 
-
 @router.delete("/products/{pid}")
 def delete_product(
     pid: int, db: Session = Depends(get_db), user: User = Depends(owner_only)
@@ -265,45 +274,8 @@ class UnitAddIn(BaseModel):
     factor: str | int | float
 
 
-@router.post("/products/{pid}/units", status_code=201)
-def add_unit(
-    pid: int,
-    body: UnitAddIn,
-    db: Session = Depends(get_db),
-    user: User = Depends(staff),
-):
-    """Staff may ADD a new packaging (e.g. Carton = 200 pieces). No fixed price: the price is always
-    base price x factor. Editing or removing existing packagings stays owner + admin password."""
-    p = db.get(Product, pid)
-    if not p or not p.active:
-        raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
-    existing = [{"name": u.name, "factor": u.factor, "price": u.price} for u in p.units]
-    defs = validate_unit_defs(
-        p.base_unit,
-        existing + [{"name": body.name, "factor": body.factor, "price": None}],
-    )
-    new = defs[-1]
-    p.units.append(ProductUnit(**new))
-    db.flush()
-    db.refresh(p)
-    audit.log(
-        db,
-        user,
-        "PRODUCT_UNIT_ADDED",
-        "product",
-        p.id,
-        details={
-            "unit": new["name"],
-            "factor": str(new["factor"]),
-            "by_role": user.role,
-        },
-    )
-    return product_out(p, show_cost=user.role == "OWNER")
 
 
-class UnitAddIn(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
-    factor: str | int | float
 
 
 @router.post("/products/{pid}/units", status_code=201)

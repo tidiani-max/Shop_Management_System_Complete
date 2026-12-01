@@ -14,7 +14,7 @@ from .. import security
 from ..db import get_db
 from ..errors import ApiError
 from ..models import (Customer, CustomerBalanceEntry, Debt, DebtPayment, Expense, Invoice, LedgerEntry,
-                      RegisterSession, Supplier, User, utcnow)
+                      Product, RegisterSession, StockReceipt, Supplier, User, utcnow)
 from ..services import audit
 from ..services import invoices as inv_svc
 from ..services.finance import METHODS, add_ledger, balances, deposit_balance, range_bounds
@@ -101,20 +101,41 @@ def _debt_out(db: Session, d: Debt) -> dict:
     party = db.get(Customer, d.customer_id) if d.customer_id else db.get(Supplier, d.supplier_id)
     items: list[str] = []
     recorded_by = None
+    receipt = None
     if d.invoice_id:
         inv = db.get(Invoice, d.invoice_id)
         if inv:
             items = [f"{l.label} × {l.unit_qty} {l.unit_name}" for l in inv.lines]
             w = db.get(User, inv.worker_id)
             recorded_by = w.name if w else None
+    elif d.direction == "PAYABLE":
+        receipt = db.execute(select(StockReceipt).where(StockReceipt.debt_id == d.id)).scalars().first()
+        if receipt:
+            prod = db.get(Product, receipt.product_id)
+            items = [f"{prod.name_fr if prod else '?'} × {receipt.unit_qty} {receipt.unit_name or ''}".strip()]
+            w = db.get(User, receipt.user_id)
+            recorded_by = w.name if w else None
+    payments = []
+    for p in db.execute(select(DebtPayment).where(DebtPayment.debt_id == d.id).order_by(DebtPayment.id)).scalars():
+        u = db.get(User, p.user_id)
+        payments.append({"amount": str(p.amount), "method": p.method, "by": u.name if u else "?",
+                         "created_at": p.created_at.isoformat()})
     return {"id": d.id, "direction": d.direction, "party_id": party.id if party else None,
-            "party_name": party.name if party else "?", "phone": party.phone if party else None,
-            "original_amount": str(d.original_amount), "balance": str(d.balance),
-            "paid": str(d.original_amount - d.balance), "status": d.status, "invoice_id": d.invoice_id,
+            "party_name": party.name if party else "?",
+            "supplier_name": party.name if (d.direction == "PAYABLE" and party) else None,
+            "phone": party.phone if party else None,
+            "original_amount": str(d.original_amount),
+            "credit_taken": str(d.original_amount) if d.direction == "PAYABLE" else None,
+            "balance": str(d.balance),
+            "paid": str(d.original_amount - d.balance), "status": d.status,
+            "payment_status": receipt.status if receipt else ("PAID" if d.balance == 0 else "CREDIT"),
+            "invoice_id": d.invoice_id,
             "note": d.note, "created_at": d.created_at.isoformat(), "items": items, "recorded_by": recorded_by,
+            "receipt_id": receipt.id if receipt else None,
+            "receipt_total": str(receipt.total_cost) if receipt and receipt.total_cost is not None else None,
+            "receipt_paid_now": str(receipt.paid_amount) if receipt else None,
+            "payments": payments,
             "deposit_balance": str(deposit_balance(db, d.customer_id)) if d.customer_id else "0"}
-
-
 @router.get("/debts")
 def list_debts(direction: str | None = None, include_closed: bool = False, db: Session = Depends(get_db),
                user: User = Depends(staff)):
@@ -339,6 +360,75 @@ def refund_deposit(body: RefundIn, db: Session = Depends(get_db), user: User = D
     audit.log(db, user, "DEPOSIT_REFUNDED", "customer", c.id, details={"amount": str(amt)})
     return {"customer_id": c.id, "deposit_balance": str(deposit_balance(db, c.id))}
 
+class CancelDepositIn(BaseModel):
+    customer_id: int
+    entry_id: int | None = None
+    amount: str | int | float | None = None
+    method: str = "cash"
+    reason: str | None = None
+    admin_password: str | None = None
+
+
+@router.post("/customer-deposits/cancel")
+def cancel_deposit(body: CancelDepositIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
+    """Cancel unused advance balance only, return money to customer, record reversal + ledger + audit."""
+    security.verify_admin_password(db, user, body.admin_password)
+    c = db.get(Customer, body.customer_id)
+    if not c:
+        raise ApiError(404, "CUSTOMER_NOT_FOUND", "Client introuvable.")
+    if body.method not in METHODS:
+        raise ApiError(422, "INVALID_METHOD", "Mode de paiement invalide.")
+
+    current_avail = deposit_balance(db, c.id)
+    if current_avail <= 0:
+        raise ApiError(422, "NO_UNUSED_DEPOSIT", "Aucune avance non utilisée à annuler pour ce client.")
+
+    target_entry = None
+    max_cancellable = current_avail
+    if body.entry_id is not None:
+        target_entry = db.get(CustomerBalanceEntry, body.entry_id)
+        if not target_entry or target_entry.customer_id != c.id or target_entry.kind != "DEPOSIT":
+            raise ApiError(404, "DEPOSIT_NOT_FOUND", "Avance introuvable pour ce client.")
+        already_reversed = sum(
+            (-e.amount for e in db.execute(
+                select(CustomerBalanceEntry).where(
+                    CustomerBalanceEntry.reverses_id == target_entry.id,
+                    CustomerBalanceEntry.kind.in_(("CANCEL", "REFUND")),
+                )
+            ).scalars()),
+            ZERO,
+        )
+        rem_on_entry = max(ZERO, target_entry.amount - already_reversed)
+        max_cancellable = min(rem_on_entry, current_avail)
+        if max_cancellable <= 0:
+            raise ApiError(422, "ALREADY_CANCELLED", "Cette avance a déjà été utilisée ou annulée.")
+
+    amt = max_cancellable if body.amount in (None, "") else q2(D(body.amount, "montant"))
+    if amt <= 0 or amt > max_cancellable:
+        raise ApiError(422, "INVALID_AMOUNT", f"Montant annulable maximum : {max_cancellable}.")
+
+    e = CustomerBalanceEntry(
+        customer_id=c.id,
+        kind="CANCEL",
+        amount=-amt,
+        method=body.method,
+        reverses_id=target_entry.id if target_entry else None,
+        user_id=user.id,
+        note=(body.reason or "").strip() or f"Annulation avance {c.name}",
+    )
+    db.add(e)
+    db.flush()
+    add_ledger(db, body.method, -amt, "DEPOSIT_CANCEL", user, "customer_deposit", e.id, f"Annulation avance {c.name}")
+    audit.log(
+        db,
+        user,
+        "DEPOSIT_CANCELLED",
+        "customer",
+        c.id,
+        reason=(body.reason or "").strip() or None,
+        details={"entry_id": target_entry.id if target_entry else None, "amount": str(amt), "method": body.method},
+    )
+    return {"customer_id": c.id, "cancelled": str(amt), "deposit_balance": str(deposit_balance(db, c.id))}
 
 @router.get("/customer-accounts")
 def customer_accounts(db: Session = Depends(get_db), user: User = Depends(staff)):
@@ -370,14 +460,31 @@ def customer_history(cid: int, db: Session = Depends(get_db), user: User = Depen
             names[uid] = u.name if u else "?"
         return names[uid]
 
+    
+
     entries = db.execute(select(CustomerBalanceEntry).where(CustomerBalanceEntry.customer_id == cid)
                          .order_by(CustomerBalanceEntry.id.desc()).limit(100)).scalars()
     debts = db.execute(select(Debt).where(Debt.customer_id == cid).order_by(Debt.id.desc()).limit(100)).scalars()
-    return {"customer": {"id": c.id, "name": c.name, "phone": c.phone},
-            "deposit_balance": str(deposit_balance(db, cid)),
-            "deposits": [{"id": e.id, "kind": e.kind, "amount": str(e.amount), "by": who(e.user_id),
-                          "created_at": e.created_at.isoformat(), "note": e.note} for e in entries],
-            "credits": [_debt_out(db, d) for d in debts]}
+    return {
+        "customer": {"id": c.id, "name": c.name, "phone": c.phone},
+        "deposit_balance": str(deposit_balance(db, cid)),
+        "deposits": [
+            {
+                "id": e.id,
+                "kind": e.kind,
+                "method": e.method,
+                "amount": str(e.amount),
+                "invoice_id": e.invoice_id,
+                "debt_id": e.debt_id,
+                "reverses_id": e.reverses_id,
+                "by": who(e.user_id),
+                "created_at": e.created_at.isoformat(),
+                "note": e.note,
+            }
+            for e in entries
+        ],
+        "credits": [_debt_out(db, d) for d in debts],
+    }
 
 
 # ---------------------------------------------------------------- register

@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 from .. import security
 from ..db import get_db
 from ..errors import ApiError
-from ..models import Invoice, Product, StockMovement, User
+from ..models import Debt, Invoice, Product, StockMovement, StockReceipt, Supplier, User
 from ..services import invoices as inv_svc
 from ..services.finance import range_bounds
-from ..services.stock import adjust_stock, receive_stock
+from ..services.stock import adjust_stock, complete_receipt, receive_stock
+from ..services.units import ZERO
 
 router = APIRouter(tags=["sales"])
 staff = security.require_roles(security.OWNER, security.WORKER)
@@ -184,19 +185,13 @@ def stock_receive(
     if not p:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
     mv = receive_stock(
-        db,
-        user,
-        p,
-        body.unit_name,
-        body.quantity,
-        body.unit_cost,
-        body.supplier_id,
-        body.pay_method,
-        body.paid_amount,
-        body.note,
+        db, user, p, body.unit_name, body.quantity, body.unit_cost,
+        body.supplier_id, body.pay_method, body.paid_amount, body.note,
     )
+    rid = db.execute(select(StockReceipt.id).where(StockReceipt.movement_id == mv.id)).scalar_one()
     return {
         "movement_id": mv.id,
+        "receipt_id": rid,
         "added_base_qty": str(mv.qty_base),
         "stock_qty": str(p.stock_qty),
         "base_unit": p.base_unit,
@@ -207,6 +202,7 @@ class AdjustIn(BaseModel):
     product_id: int
     new_qty_base: str | int | float
     reason: str
+    admin_password: str | None = None
 
 
 @router.post("/stock/adjust")
@@ -216,6 +212,7 @@ def stock_adjust(
     p = db.get(Product, body.product_id)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
+    security.verify_admin_password(db, user, body.admin_password)
     adjust_stock(db, user, p, body.new_qty_base, body.reason)
     return {"stock_qty": str(p.stock_qty)}
 
@@ -243,3 +240,57 @@ def stock_movements(
         }
         for m in db.execute(stmt).scalars()
     ]
+
+@router.get("/stock/receipts")
+def stock_receipts(
+    limit: int = Query(100, le=300),
+    db: Session = Depends(get_db),
+    user: User = Depends(staff),
+):
+    """Every stock entry. Money fields (cost, paid, remaining) are visible to the OWNER only."""
+    stmt = select(StockReceipt).order_by(StockReceipt.id.desc()).limit(limit)
+    if user.role == "WORKER":
+        stmt = stmt.where(StockReceipt.user_id == user.id)
+    out = []
+    for r in db.execute(stmt).scalars():
+        p = db.get(Product, r.product_id)
+        s = db.get(Supplier, r.supplier_id) if r.supplier_id else None
+        w = db.get(User, r.user_id)
+        row = {
+            "id": r.id, "created_at": r.created_at.isoformat(), "product_id": r.product_id,
+            "product": p.name_fr if p else "?", "quantity": str(r.unit_qty), "unit_name": r.unit_name,
+            "supplier": s.name if s else None, "received_by": w.name if w else None, "status": r.status,
+        }
+        if user.role == "OWNER":
+            debt = db.get(Debt, r.debt_id) if r.debt_id else None
+            if r.total_cost is None:
+                remaining = paid = None
+            else:
+                remaining = debt.balance if debt else ZERO
+                paid = r.total_cost - remaining
+            row.update({
+                "total_cost": None if r.total_cost is None else str(r.total_cost),
+                "paid": None if paid is None else str(paid),
+                "remaining": None if remaining is None else str(remaining),
+                "pay_method": r.pay_method, "debt_id": r.debt_id,
+            })
+        out.append(row)
+    return out
+
+
+class CompleteIn(BaseModel):
+    unit_cost: str | int | float
+    supplier_id: int | None = None
+    pay_method: str
+    paid_amount: str | int | float | None = None
+
+
+@router.post("/stock/receipts/{rid}/complete")
+def stock_receipt_complete(
+    rid: int, body: CompleteIn, db: Session = Depends(get_db), user: User = Depends(owner_only)
+):
+    r = db.get(StockReceipt, rid)
+    if not r:
+        raise ApiError(404, "NOT_FOUND", "Réception introuvable.")
+    complete_receipt(db, user, r, body.unit_cost, body.supplier_id, body.pay_method, body.paid_amount)
+    return {"ok": True, "status": r.status}

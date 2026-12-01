@@ -316,15 +316,40 @@ class AuditLog(Base):
 
 class CustomerBalanceEntry(Base):
     """Append-only ledger of money a customer holds WITH the shop (advance / deposit).
-    amount is signed: DEPOSIT +, APPLY -, REFUND -, VOID_RETURN +. Balance = SUM(amount)."""
+    amount is signed: DEPOSIT +, APPLY -, REFUND -, CANCEL -, VOID_RETURN +. Balance = SUM(amount)."""
 
     __tablename__ = "customer_balance_entries"
     id: Mapped[int] = mapped_column(primary_key=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(12))  # DEPOSIT | APPLY | REFUND | VOID_RETURN
+    kind: Mapped[str] = mapped_column(String(12))  # DEPOSIT | APPLY | REFUND | CANCEL | VOID_RETURN
     amount: Mapped[Decimal] = mapped_column(DecText)
     method: Mapped[str | None] = mapped_column(String(10), nullable=True)
     debt_id: Mapped[int | None] = mapped_column(ForeignKey("debts.id"), nullable=True)
+    invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True)
+    reverses_id: Mapped[int | None] = mapped_column(ForeignKey("customer_balance_entries.id"), nullable=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+class StockReceipt(Base):
+    """One row per stock entry: who received it, supplier, cost, and whether it is paid.
+    total_cost is NULL until the owner enters the purchase price (never assumed to be 0).
+    Status: TO_COMPLETE | PAID | PARTIAL | CREDIT | UNSET (cost known, payment not specified) | INITIAL."""
+
+    __tablename__ = "stock_receipts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    movement_id: Mapped[int] = mapped_column(ForeignKey("stock_movements.id"), unique=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    unit_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    unit_qty: Mapped[Decimal] = mapped_column(DecText)
+    qty_base: Mapped[Decimal] = mapped_column(DecText)
+    total_cost: Mapped[Decimal | None] = mapped_column(DecText, nullable=True)
+    paid_amount: Mapped[Decimal] = mapped_column(DecText, default=ZERO)
+    pay_method: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    debt_id: Mapped[int | None] = mapped_column(ForeignKey("debts.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="TO_COMPLETE")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

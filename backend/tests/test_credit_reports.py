@@ -147,7 +147,8 @@ def test_period_filter_is_real_and_top20_ranked_by_qty_and_profit(shop):
     for per in ("day", "week", "month"):
         d = shop.call("GET", "/dashboard", params={"period": per}).json()
         assert D(d["summary"]["revenue"]) == 16000 and d["period"]["key"] == per
-    assert shop.call("GET", "/dashboard", params={"period": "year"}).status_code == 422
+    assert shop.call("GET", "/dashboard", params={"period": "decade"}).status_code == 422
+    assert shop.call("GET", "/dashboard", params={"period": "year"}).status_code == 200
     old = shop.call("GET", "/dashboard", params={"date_from": "2020-01-01", "date_to": "2020-01-02"}).json()
     assert D(old["summary"]["revenue"]) == 0  # explicit dates really change the query
     ins = shop.call("GET", "/reports/insights", params={"period": "week"}).json()
@@ -202,8 +203,12 @@ def test_diagnostics_flag_losses_margin_restock_dead_stock_credit_and_register(s
 
 def test_create_product_with_initial_stock_in_cartons(shop):
     wtok, _ = shop.worker()
+    # a worker can never enter a purchase price
+    denied = shop.call("POST", "/products", wtok, json={
+        "name_fr": "Lait", "base_unit": "Boite", "price": "500", "cost": "400"})
+    assert denied.status_code == 403
     r = shop.call("POST", "/products", wtok, json={
-        "name_fr": "Lait", "base_unit": "Boite", "price": "500", "cost": "400",
+        "name_fr": "Lait", "base_unit": "Boite", "price": "500",
         "units": [{"name": "Carton", "factor": "12"}], "initial_stock": "5", "initial_stock_unit": "Carton"})
     assert r.status_code == 200, r.text
     assert shop.stock(r.json()["id"]) == 60

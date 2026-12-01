@@ -95,7 +95,10 @@ def resolve_period(period: str | None, d_from: date | None, d_to: date | None) -
         return today - timedelta(days=today.weekday()), today
     if period == "month":
         return today.replace(day=1), today
-    raise ApiError(422, "INVALID_PERIOD", "Période invalide (day, week, month).")
+    if period == "year":
+        return today.replace(month=1, day=1), today
+    raise ApiError(422, "INVALID_PERIOD", "Période invalide (day, week, month, year).")
+    
 
 
 def deposit_balance(db: Session, customer_id: int) -> Decimal:
