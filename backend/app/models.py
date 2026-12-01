@@ -7,10 +7,12 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -122,6 +124,7 @@ class Product(Base):
     stock_qty: Mapped[Decimal] = mapped_column(DecText, default=ZERO)  # in BASE units
     low_stock_threshold: Mapped[Decimal] = mapped_column(DecText, default=Decimal("5"))
     color: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     units: Mapped[list["ProductUnit"]] = relationship(
@@ -353,3 +356,55 @@ class StockReceipt(Base):
     completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+class SupplierDebt(Base):
+    __tablename__ = "supplier_debts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    supplier_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("suppliers.id", name="fk_supplier_debts_supplier_id"),
+        nullable=False,
+        index=True,
+    )
+    receipt_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("stock_receipts.id", name="fk_supplier_debts_receipt_id"),
+        nullable=True,
+    )
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    paid_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    due_date: Mapped[object | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    supplier: Mapped[Supplier] = relationship(backref="debts")
+    receipt: Mapped[StockReceipt | None] = relationship(backref="debts")
+    payments: Mapped[list[SupplierPayment]] = relationship(
+        back_populates="debt",
+        cascade="all, delete-orphan",
+    )
+
+
+class SupplierPayment(Base):
+    __tablename__ = "supplier_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    supplier_debt_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("supplier_debts.id", name="fk_supplier_payments_supplier_debt_id"),
+        nullable=False,
+        index=True,
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    method: Mapped[str] = mapped_column(String(30), nullable=False)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", name="fk_supplier_payments_user_id"),
+        nullable=False,
+    )
+    note: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    debt: Mapped[SupplierDebt] = relationship(back_populates="payments")
+    user: Mapped[User] = relationship()

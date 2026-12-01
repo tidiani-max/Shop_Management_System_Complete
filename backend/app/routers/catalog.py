@@ -44,6 +44,7 @@ class ProductIn(BaseModel):
     )
     low_stock_threshold: str | int | float = 5
     color: str | None = None
+    image_url: str | None = None
     admin_password: str | None = None
 
 
@@ -58,6 +59,7 @@ class ProductPatch(BaseModel):
     low_stock_threshold: str | int | float | None = None
     active: bool | None = None
     color: str | None = None
+    image_url: str | None = None
     admin_password: str | None = None
 
 

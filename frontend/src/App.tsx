@@ -2215,6 +2215,7 @@ function MoneyPage({ t, lang, setModal, notify }: any) {
 function RegisterCard({ t, lang, notify }: any) {
   const { refresh } = useApp();
   const { data: reg } = useFetch<any>("/finance/register/current");
+  const { data: regs } = useFetch<any[]>("/finance/registers");
   const [cash, setCash] = useState("");
   const [mobile, setMobile] = useState("");
   const [err, setErr] = useState("");
@@ -2225,7 +2226,7 @@ function RegisterCard({ t, lang, notify }: any) {
       if (!reg) await api.post("/finance/register/open", { opening_cash: cash, opening_mobile: mobile || 0 });
       else {
         const r = await api.post("/finance/register/close", { counted_cash: cash, counted_mobile: mobile || 0 });
-        notify(`${fr ? "Écart caisse" : "فرق الصندوق"}: ${money(num(r.diff_cash), lang)}`);
+        notify(`${fr ? "Écart caisse" : "فرق الصندوق"}: ${money(num(r.diff_cash), lang)} / ${money(num(r.diff_mobile), lang)}`);
       }
       setCash("");
       setMobile("");
@@ -2235,9 +2236,16 @@ function RegisterCard({ t, lang, notify }: any) {
       setErr(errMsg(x));
     }
   };
+  const recent = Array.isArray(regs) ? regs.slice(0, 5) : [];
   return (
     <section className="card">
-      <CardTitle title={reg ? (fr ? "Caisse ouverte clôture" : "الصندوق مفتوح إغلاق") : fr ? "Ouvrir la caisse du jour" : "فتح صندوق اليوم"} />
+      <CardTitle title={reg ? (fr ? "Caisse ouverte · Clôture" : "الصندوق مفتوح · إغلاق") : fr ? "Ouvrir la caisse du jour" : "فتح صندوق اليوم"} />
+      {reg && (
+        <div className="summary-grid" style={{ marginBottom: 12 }}>
+          <Summary label={fr ? "Ouverture espèces / mobile" : "الافتتاح نقد / موبايل"} value={`${money(num(reg.opening_cash), lang)} / ${money(num(reg.opening_mobile), lang)}`} />
+          <Summary label={fr ? "Attendu espèces / mobile" : "المتوقع نقد / موبايل"} value={`${money(num(reg.expected_cash), lang)} / ${money(num(reg.expected_mobile), lang)}`} />
+        </div>
+      )}
       <form onSubmit={act}>
         <div className="form-grid">
           <Field label={reg ? (fr ? "Espèces comptées" : "النقد المعدود") : fr ? "Espèces en caisse" : "النقد في الصندوق"} type="number" step="0.01" icon={<Banknote size={18} />} value={cash} onChange={(e: any) => setCash(e.target.value)} />
@@ -2246,6 +2254,26 @@ function RegisterCard({ t, lang, notify }: any) {
         {err && <p className="form-error"><AlertTriangle size={15} />{err}</p>}
         <button className="btn primary">{reg ? (fr ? "Clôturer la caisse" : "إغلاق الصندوق") : fr ? "Ouvrir la caisse" : "فتح الصندوق"}</button>
       </form>
+      {recent.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <small className="muted">{fr ? "Sessions récentes" : "الجلسات الأخيرة"}</small>
+          {recent.map((s: any) => (
+            <div key={s.id} className="debt-row" style={{ marginTop: 6 }}>
+              <div>
+                <b>#{s.id} · {s.status}</b>
+                <small style={{ display: "block" }}>
+                  {fr ? "Ouv." : "فتح"}: {money(num(s.opening_cash), lang)} / {money(num(s.opening_mobile), lang)}
+                  {s.expected_cash != null ? ` · ${fr ? "Att." : "متوقع"}: ${money(num(s.expected_cash), lang)} / ${money(num(s.expected_mobile), lang)}` : ""}
+                  {s.counted_cash != null ? ` · ${fr ? "Compté" : "معدود"}: ${money(num(s.counted_cash), lang)} / ${money(num(s.counted_mobile), lang)}` : ""}
+                </small>
+              </div>
+              <strong>
+                {fr ? "Écart" : "فرق"}: {money(num(s.diff_cash), lang)} / {money(num(s.diff_mobile), lang)}
+              </strong>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -2301,6 +2329,13 @@ function DebtsPage({ t, lang, setModal }: any) {
                   {new Date(r.created_at).toLocaleDateString(lang === "ar" ? "ar-MA" : "fr-FR")}
                   {r.recorded_by ? ` · ${fr ? "enregistré par" : "سجّله"} ${r.recorded_by}` : ""}
                 </small>
+                {r.direction === "PAYABLE" && (
+                  <small>
+                    {fr ? "Je dois (fournisseur / crédit)" : "أدين به (مورد / دين)"}
+                    {r.credit_taken != null ? ` · ${fr ? "crédit pris" : "الدين المسجل"}: ${money(num(r.credit_taken), lang)}` : ""}
+                    {num(r.paid) > 0 ? ` · ${fr ? "déjà payé" : "المدفوع"}: ${money(num(r.paid), lang)}` : ""}
+                  </small>
+                )}
                 {r.receipt_total != null && (
                   <small>
                     {fr ? "Achat de stock" : "شراء بضاعة"}: {money(num(r.receipt_total), lang)} ·{" "}
@@ -2468,7 +2503,9 @@ function ReportsPage({ t, lang, notify, setModal }: any) {
   const { data: inv } = useFetch<any[]>(`/invoices?date_from=${from}&date_to=${to}&limit=100`);
   const { data: d } = useFetch<any>("/dashboard");
   const fr = lang === "fr";
+  const [activePeriod, setActivePeriod] = useState<"day" | "week" | "month" | "year" | "custom">("day");
   const setRange = (k: "day" | "week" | "month" | "year") => {
+    setActivePeriod(k);
     const now = new Date();
     const start = new Date(now);
     if (k === "week") start.setDate(now.getDate() - ((now.getDay() + 6) % 7));
@@ -2493,12 +2530,12 @@ function ReportsPage({ t, lang, notify, setModal }: any) {
       </div>
             <div className="period" style={{ marginBottom: 12 }}>
         {([["day", t.daily], ["week", t.weekly], ["month", t.monthly], ["year", t.yearly]] as const).map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setRange(k)}>{l}</button>
+          <button key={k} type="button" className={activePeriod === k ? "active" : ""} onClick={() => setRange(k)}>{l}</button>
         ))}
       </div>
       <div className="form-grid">
-        <Field label={fr ? "Du" : "من"} type="date" value={from} onChange={(e: any) => setFrom(e.target.value)} />
-        <Field label={fr ? "Au" : "إلى"} type="date" value={to} onChange={(e: any) => setTo(e.target.value)} />
+        <Field label={fr ? "Du" : "من"} type="date" value={from} onChange={(e: any) => { setActivePeriod("custom"); setFrom(e.target.value); }} />
+        <Field label={fr ? "Au" : "إلى"} type="date" value={to} onChange={(e: any) => { setActivePeriod("custom"); setTo(e.target.value); }} />
       </div>
       <div className="report-hero">
         <div>
@@ -2681,7 +2718,21 @@ function ProfitPage({ t, lang, setModal }: any) {
 }
 
 function AlertsPage({ t, lang, notify }: any) {
-  const [reviewed, setReviewed] = useState<string[]>([]);
+  const reviewStorageKey = `reviewed_alerts_${lang || "fr"}`;
+  const [reviewed, setReviewed] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(reviewStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(reviewStorageKey, JSON.stringify(reviewed));
+    } catch {}
+  }, [reviewed, reviewStorageKey]);
   const { data: d } = useFetch<any>("/dashboard");
   const { data: regs } = useFetch<any[]>("/finance/register/history");
   const { data: au } = useFetch<any>("/admin/audit?limit=60");
@@ -3057,8 +3108,16 @@ function POS({ t, lang, online, setModal, notify }: any) {
             const q = num(p.stock_qty);
             return (
               <button disabled={q <= 0} className="product-card" key={p.id} onClick={() => addProduct(p)}>
-                <span className="product-art" style={{ background: p.color || "#F0E9D5" }}>
-                  <Package size={28} />
+                <span className="product-art" style={{ background: p.color || "#F0E9D5", overflow: "hidden", padding: 0 }}>
+                  {p.image_url ? (
+                    <img
+                      src={p.image_url}
+                      alt={(lang === "ar" && p.name_ar) || p.name_fr || "Product"}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                  ) : (
+                    <Package size={28} />
+                  )}
                 </span>
                 <b>{(lang === "ar" && p.name_ar) || p.name_fr}</b>
                 <strong>{money(num(p.price), lang)}</strong>
@@ -3468,7 +3527,7 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
       else if (type === "customer") {
         await api.post("/customers", { name: v.person, phone: v.phone || null });
       } else if (type === "product") {
-        const body: any = { name_fr: v.name_fr, name_ar: v.name_ar || null, category: v.category || null, price: v.price, cost: v.cost || "0", units: parseUnits(v.units || ""), low_stock_threshold: v.threshold || "5" };
+        const body: any = { name_fr: v.name_fr, name_ar: v.name_ar || null, category: v.category || null, price: v.price, cost: v.cost || "0", image_url: ((v.image_url ?? editing?.image_url) || "").trim() || null, units: parseUnits(v.units || ""), low_stock_threshold: v.threshold || "5" };
         if (editing) await api.patch(`/products/${editing.id}`, { ...body, admin_password: v.admin_password });
         else {
           const st = (v.stock_qty || "").replace(",", ".");
@@ -3614,6 +3673,7 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                     {type === "product" && (
             <>
               <Field label={fr ? "Nom du produit" : "اسم المنتج"} placeholder={fr ? "Ex. Chewing-gum menthe" : "مثال: علكة"} icon={<Package size={18} />} value={v.name_fr || ""} onChange={set("name_fr")} />
+              <Field label={fr ? "URL de la photo (optionnel)" : "رابط الصورة (اختياري)"} placeholder="https://..." required={false} icon={<Package size={18} />} value={v.image_url || ""} onChange={set("image_url")} />
               {editing ? (
                 <Field label={fr ? "Unité de base" : "وحدة البيع الأساسية"} disabled icon={<Box size={18} />} value={v.base_unit || ""} onChange={() => {}} />
               ) : (

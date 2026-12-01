@@ -66,8 +66,8 @@ def _period(db: Session, d_from: date | None, d_to: date | None) -> dict:
 @router.get("/reports/summary")
 def summary(date_from: date | None = None, date_to: date | None = None, period: str | None = None,
             db: Session = Depends(get_db), user: User = Depends(owner_only)):
-    a, b = resolve_period(period, date_from, date_to)
-    return _period(db, a, b)
+    d_from, d_to = resolve_period(period, date_from, date_to)
+    return _period(db, d_from, d_to)
 
 
 @router.get("/dashboard")
@@ -96,8 +96,8 @@ def dashboard(date_from: date | None = None, date_to: date | None = None, period
         "spent": per["expenses"], "available": str(bal["CASH"] + bal["MOBILE"]),
         "cash": str(bal["CASH"]), "mobile": str(bal["MOBILE"]),
         "balance": str(recv - _num(per["expenses"])),
-        "receivables": str(sum((d.balance for d in debts if d.direction == "RECEIVABLE"), ZERO)),
-        "payables": str(sum((d.balance for d in debts if d.direction == "PAYABLE"), ZERO)),
+        "receivables": str(sum((d.balance for d in debts if d.direction == "RECEIVABLE" and getattr(d, "status", "OPEN") == "OPEN"), ZERO)),
+        "payables": str(sum((d.balance for d in debts if d.direction == "PAYABLE" and getattr(d, "status", "OPEN") == "OPEN"), ZERO)),
         "low_stock": [{"id": p.id, "name_fr": p.name_fr, "name_ar": p.name_ar, "stock_qty": str(p.stock_qty),
                        "base_unit": p.base_unit} for p in low],
         "best_sellers": per["best_sellers"], "recent": recent, "summary": per,

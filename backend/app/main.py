@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import secrets
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +14,19 @@ from .db import get_engine, session_factory
 from .errors import ApiError, api_error_handler
 from .migrate import upgrade
 from .models import User
-from .routers import admin, auth, backup, catalog, finance, profit, reports, sales, users
+from .routers import (
+    admin,
+    auth,
+    backup,
+    catalog,
+    finance,
+    profit,
+    reports,
+    sales,
+    supplier_debts,
+    users,
+)
+
 
 def ensure_dds_admin() -> None:
     """Create the platform admin once. Password comes from DDS_ADMIN_PASSWORD or is generated and
@@ -26,8 +37,16 @@ def ensure_dds_admin() -> None:
             return
         import os
         pw = os.environ.get("DDS_ADMIN_PASSWORD") or secrets.token_urlsafe(9)
-        db.add(User(role="DDS_ADMIN", name="DDS Admin", username="dds-admin", phone="admin@dds.ml",
-                    password_hash=security.hash_secret(pw), active=True))
+        db.add(
+            User(
+                role="DDS_ADMIN",
+                name="DDS Admin",
+                username="dds-admin",
+                phone="admin@dds.ml",
+                password_hash=security.hash_secret(pw),
+                active=True,
+            )
+        )
         db.commit()
         if not os.environ.get("DDS_ADMIN_PASSWORD"):
             f = config.data_dir() / "DDS_ADMIN_CREDENTIALS.txt"
@@ -52,14 +71,18 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Shop Management API", version=config.APP_VERSION, lifespan=lifespan)
     app.add_exception_handler(ApiError, api_error_handler)
     # Only the local app window talks to this server (127.0.0.1); allow Vite dev + file/app origins.
-    app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "null", "app://shop"],
-                       allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "null", "app://shop"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get(f"{config.API_PREFIX}/health")
     def health():
         return {"status": "ok", "version": config.APP_VERSION}
 
-    for r in (auth, users, catalog, sales, finance, reports, backup, admin, profit):
+    for r in (auth, users, catalog, sales, finance, reports, backup, admin, profit, supplier_debts):
         app.include_router(r.router, prefix=config.API_PREFIX)
 
     # Serve the built React app when packaged (Electron loads http://127.0.0.1:PORT/)

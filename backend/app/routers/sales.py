@@ -39,6 +39,8 @@ class InvoiceIn(BaseModel):
     paid_method: str | None = None
     paid_amount: str | int | float | None = None
     customer_id: int | None = None
+    use_advance: bool = False
+    advance_amount: str | int | float | None = None
     note: str | None = None
     client_ref: str | None = None
     admin_password: str | None = None  # only needed to override a catalog price
@@ -212,6 +214,8 @@ def stock_adjust(
     p = db.get(Product, body.product_id)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
+    if not body.admin_password:
+        raise ApiError(403, "ADMIN_PASSWORD_REQUIRED", "Mot de passe administrateur requis (pas le mot de passe de connexion).")
     security.verify_admin_password(db, user, body.admin_password)
     adjust_stock(db, user, p, body.new_qty_base, body.reason)
     return {"stock_qty": str(p.stock_qty)}
