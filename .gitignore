@@ -13,3 +13,4 @@ __pycache__/
 # Android build outputs
 android/.gradle/
 android/build/
+backend/shop.db
