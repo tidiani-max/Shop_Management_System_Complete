@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import math
+import json
+from pydantic import BaseModel
+from ..models import StockReceipt
+from ..services import audit
+from .profit import pending_direct_groups
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -107,6 +112,9 @@ def dashboard(date_from: date | None = None, date_to: date | None = None, period
         "receivable_people": len({d.customer_id for d in debts if d.direction == "RECEIVABLE"}),
         "payable_people": len({d.supplier_id for d in debts if d.direction == "PAYABLE"}),
         "received_ops": recv_ops, "expense_count": exp_count,
+        "pending_receipts": len(list(db.execute(
+            select(StockReceipt.id).where(StockReceipt.status == "TO_COMPLETE")).scalars())),
+        "pending_direct": len(pending_direct_groups(db)),
     }
 
 
@@ -542,3 +550,19 @@ def daily_excel(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+class ReviewedIn(BaseModel):
+    id: str
+
+
+@router.get("/alerts/reviewed")
+def reviewed_list(db: Session = Depends(get_db), user: User = Depends(owner_only)):
+    return json.loads(audit.get_setting(db, f"reviewed_alerts:{user.id}", "[]"))
+
+
+@router.post("/alerts/reviewed")
+def reviewed_add(body: ReviewedIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
+    ids = json.loads(audit.get_setting(db, f"reviewed_alerts:{user.id}", "[]"))
+    if body.id not in ids:
+        ids = (ids + [body.id])[-500:]
+        audit.set_setting(db, f"reviewed_alerts:{user.id}", json.dumps(ids))
+    return ids

@@ -245,3 +245,32 @@ export function AddPackagingForm({ lang, product, onAdded }: { lang: string; pro
     </div>
   );
 }
+export function PhotoPicker({ value, onChange, fr }: any) {
+  const pick = (f?: File) => {
+    if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      const s = 320;
+      const r = Math.min(1, s / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * r);
+      c.height = Math.round(img.height * r);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      onChange(c.toDataURL("image/jpeg", 0.8));
+      URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(f);
+  };
+  return (
+    <div className="field">
+      <span>{fr ? "Photo du produit (optionnel)" : "صورة المنتج (اختياري)"}</span>
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+        {value && <img src={value} alt="" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 10 }} />}
+        <label className="btn secondary" style={{ cursor: "pointer" }}>
+          {value ? (fr ? "Changer la photo" : "تغيير الصورة") : fr ? "Ajouter une photo" : "إضافة صورة"}
+          <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => pick(e.target.files?.[0])} />
+        </label>
+      </div>
+    </div>
+  );
+}

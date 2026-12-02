@@ -93,10 +93,13 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
 
     # --- 4. payment split / credit rules ---
     customer = None
+    # --- 4. payment split / advance / credit rules ---
+    customer = None
     if payload.get("customer_id"):
         customer = db.get(Customer, payload["customer_id"])
         if not customer:
             raise ApiError(404, "CUSTOMER_NOT_FOUND", "Client introuvable.")
+
     paid_method = method
     if method == "credit":
         paid_method = payload.get("paid_method") or "cash"
@@ -105,7 +108,9 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
         pa = payload.get("paid_amount")
         paid = q2(D(0 if pa in (None, "") else pa, "montant payé"))
     else:
-        paid = total if payload.get("paid_amount") in (None, "") else q2(D(payload["paid_amount"], "montant payé"))
+        pa = payload.get("paid_amount")
+        paid = total if pa in (None, "") else q2(D(pa, "montant payé"))
+
     if paid < 0 or paid > total:
         raise ApiError(422, "INVALID_AMOUNT", "Montant payé invalide.")
 
@@ -119,9 +124,12 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
         if raw_adv not in (None, ""):
             adv_used = q2(D(raw_adv, "avance utilisée"))
         else:
-            adv_used = min(avail_adv, max(ZERO, total - paid))
+            max_needed = max(ZERO, total - paid)
+            adv_used = min(avail_adv, max_needed)
         if adv_used < 0 or adv_used > avail_adv:
             raise ApiError(422, "INSUFFICIENT_DEPOSIT", f"Avance insuffisante (disponible: {avail_adv}).")
+        if method != "credit" and payload.get("paid_amount") in (None, ""):
+            paid = max(ZERO, total - adv_used)
         if paid + adv_used > total:
             raise ApiError(422, "INVALID_AMOUNT", "Le paiement et l'avance dépassent le total de la facture.")
 
@@ -131,7 +139,6 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
             raise ApiError(422, "CUSTOMER_REQUIRED", "Sélectionnez un client pour une vente à crédit.")
         if user.role == "WORKER" and not user.can_sell_credit:
             raise ApiError(403, "CREDIT_NOT_ALLOWED", "Ventes à crédit non autorisées pour ce compte.")
-
     # --- 5. write everything ---
     kinds = {bool(r["prod"]) for r in resolved}
     kind = "MIXED" if len(kinds) == 2 else ("CATALOG" if True in kinds else "DIRECT")
@@ -239,13 +246,16 @@ def serialize(db: Session, inv: Invoice) -> dict:
     worker = db.get(User, inv.worker_id)
     cust = db.get(Customer, inv.customer_id) if inv.customer_id else None
     voider = db.get(User, inv.voided_by) if inv.voided_by else None
+    adv = sum((-e.amount for e in db.execute(select(CustomerBalanceEntry).where(
+        CustomerBalanceEntry.invoice_id == inv.id, CustomerBalanceEntry.kind == "APPLY")).scalars()), ZERO)
     return {
         "id": inv.id, "receipt_no": inv.receipt_no, "kind": inv.kind, "status": inv.status,
         "created_at": inv.created_at.isoformat(), "worker": {"id": worker.id, "name": worker.name},
         "customer": {"id": cust.id, "name": cust.name, "phone": cust.phone} if cust else None,
         "payment_method": inv.payment_method, "paid_method": inv.paid_method,
         "total": str(inv.total), "paid_amount": str(inv.paid_amount),
-        "balance_due": str(inv.total - inv.paid_amount), "note": inv.note,
+        "advance_used": str(adv),
+        "balance_due": str(inv.total - inv.paid_amount - adv), "note": inv.note,
         "voided_at": inv.voided_at.isoformat() if inv.voided_at else None,
         "voided_by": voider.name if voider else None, "void_reason": inv.void_reason,
         "lines": [{"id": l.id, "product_id": l.product_id, "label": l.label, "unit_name": l.unit_name,

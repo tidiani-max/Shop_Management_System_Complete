@@ -1519,11 +1519,23 @@
 }
 .person-row {
   display: grid;
-  grid-template-columns: 38px 1.2fr 0.8fr 0.8fr auto;
+  grid-template-columns: 38px minmax(140px, 1.4fr) minmax(85px, 0.8fr) minmax(85px, 0.8fr) auto;
   align-items: center;
   gap: 11px;
   padding: 14px 0;
   border-bottom: 1px solid #edf0f1;
+}
+.person-row > div,
+.person-name {
+  min-width: 0;
+}
+.person-row > * {
+  min-width: 0;
+}
+.person-row b,
+.person-row strong,
+.person-row small {
+  overflow-wrap: anywhere;
 }
 .person-row:last-child {
   border: 0;
@@ -1575,13 +1587,17 @@
 }
 .product-table {
   padding: 0 17px;
+  overflow-x: auto;
+  max-width: 100%;
 }
+
 .table-head,
 .product-line {
   display: grid;
-  grid-template-columns: 1.6fr 0.7fr 0.7fr 0.7fr 25px;
+  grid-template-columns: minmax(160px, 1.5fr) minmax(85px, 0.7fr) minmax(85px, 0.7fr) minmax(90px, 0.7fr) minmax(240px, auto);
   gap: 10px;
   align-items: center;
+  min-width: 760px;
 }
 .table-head {
   height: 39px;
@@ -2720,6 +2736,13 @@ svg {
    ===================================================================== */
 @media (max-width: 800px) {
   /* ----- Shell ----- */
+  .product-line {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto 36px;
+    row-gap: 4px;
+    padding: 10px 0;
+    font-size: 13px;
+  }
   .sidebar {
     display: none;
   }

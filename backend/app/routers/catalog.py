@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,13 +14,20 @@ from sqlalchemy.orm import Session
 from .. import security
 from ..db import get_db
 from ..errors import ApiError
-from ..models import Customer, Product, ProductUnit, Supplier, User
+from ..models import Customer, InvoiceLine, Product, ProductUnit, Supplier, User
 from ..services import audit
 from ..services.units import UNIT_PRESETS, D, q2, q3, validate_unit_defs
 
 router = APIRouter(tags=["catalog"])
 owner_only = security.require_roles(security.OWNER)
 staff = security.require_roles(security.OWNER, security.WORKER)
+
+
+def _clean_opt_str(val: str | None) -> str | None:
+    if val is None:
+        return None
+    cleaned = val.strip()
+    return cleaned if cleaned else None
 
 
 class UnitIn(BaseModel):
@@ -32,6 +39,7 @@ class UnitIn(BaseModel):
 class ProductIn(BaseModel):
     name_fr: str = Field(min_length=1, max_length=160)
     name_ar: str | None = None
+    brand: str | None = None
     category: str | None = None
     barcode: str | None = None
     base_unit: str = "Unité"
@@ -42,6 +50,10 @@ class ProductIn(BaseModel):
     initial_stock_unit: str | None = (
         None  # e.g. "Carton": 5 cartons -> converted to base units
     )
+    initial_unit_cost: str | int | float | None = None
+    supplier_id: int | None = None
+    pay_method: str | None = None
+    paid_amount: str | int | float | None = None
     low_stock_threshold: str | int | float = 5
     color: str | None = None
     image_url: str | None = None
@@ -51,6 +63,7 @@ class ProductIn(BaseModel):
 class ProductPatch(BaseModel):
     name_fr: str | None = None
     name_ar: str | None = None
+    brand: str | None = None
     category: str | None = None
     barcode: str | None = None
     price: str | int | float | None = None
@@ -68,6 +81,7 @@ def product_out(p: Product, *, show_cost: bool) -> dict:
         "id": p.id,
         "name_fr": p.name_fr,
         "name_ar": p.name_ar,
+        "brand": p.brand,
         "category": p.category,
         "barcode": p.barcode,
         "base_unit": p.base_unit,
@@ -75,6 +89,7 @@ def product_out(p: Product, *, show_cost: bool) -> dict:
         "stock_qty": str(p.stock_qty),
         "low_stock_threshold": str(p.low_stock_threshold),
         "color": p.color,
+        "image_url": p.image_url,
         "active": p.active,
         "units": [
             {"name": p.base_unit, "factor": "1", "price": str(p.price), "base": True}
@@ -119,10 +134,10 @@ def list_products(
             for p in rows
             if ql in p.name_fr.lower()
             or ql in (p.name_ar or "").lower()
+            or ql in (p.brand or "").lower()
             or ql == (p.barcode or "")
         ]
     return [product_out(p, show_cost=user.role == "OWNER") for p in rows]
-
 
 @router.post("/products")
 def create_product(
@@ -143,23 +158,27 @@ def create_product(
         )
     # anti-fraud: a worker must not bypass the price rule by re-creating an existing product at another price
     name = body.name_fr.strip()
+    brand = _clean_opt_str(body.brand)
+    barcode = _clean_opt_str(body.barcode)
     dup = db.execute(select(Product).where(Product.active == True)).scalars().all()  # noqa: E712
     if any(x.name_fr.strip().lower() == name.lower() for x in dup):
         raise ApiError(409, "DUPLICATE_PRODUCT", "Un produit avec ce nom existe déjà.")
-    if body.barcode and any((x.barcode or "") == body.barcode for x in dup):
+    if barcode and any((x.barcode or "") == barcode for x in dup):
         raise ApiError(409, "DUPLICATE_BARCODE", "Ce code-barres existe déjà.")
     defs = validate_unit_defs(body.base_unit, [u.model_dump() for u in body.units])
     p = Product(
-        name_fr=name,
-        name_ar=body.name_ar,
-        category=body.category,
-        barcode=body.barcode,
+    name_fr=name,
+    name_ar=_clean_opt_str(body.name_ar),
+    brand=brand,
+    category=_clean_opt_str(body.category),
+    barcode=barcode,
         base_unit=body.base_unit.strip(),
         price=price,
         cost=cost,
         stock_qty=Decimal("0"),
         low_stock_threshold=q3(D(body.low_stock_threshold)),
         color=body.color,
+        image_url=(body.image_url or None),
     )
     p.units = [ProductUnit(**d) for d in defs]
     db.add(p)
@@ -172,6 +191,7 @@ def create_product(
         p.id,
         details={
             "name": p.name_fr,
+            "brand": p.brand,
             "price": str(price),
             "cost": str(cost),
             "by_role": user.role,
@@ -186,6 +206,10 @@ def create_product(
             p,
             body.initial_stock_unit or p.base_unit,
             body.initial_stock,
+            unit_cost=body.initial_unit_cost,
+            supplier_id=body.supplier_id,
+            pay_method=body.pay_method,
+            paid_amount=body.paid_amount,
             note="Stock initial",
             initial=True,
         )
@@ -240,9 +264,20 @@ def update_product(
         p.units.clear()
         db.flush()
         p.units.extend(ProductUnit(**d) for d in new_defs)
-    for f in ("name_fr", "name_ar", "category", "barcode", "color", "active"):
+    for f in ("name_fr", "name_ar", "brand", "category", "barcode", "color", "active", "image_url"):
         if f in data and data[f] is not None:
-            setattr(p, f, data[f])
+            if f == "name_fr" and isinstance(data[f], str):
+                cleaned = data[f].strip()
+                if not cleaned:
+                    raise ApiError(422, "INVALID_NAME", "Le nom du produit est obligatoire.")
+                setattr(p, f, cleaned)
+            else:
+                val = (
+                    _clean_opt_str(data[f])
+                    if f in ("name_ar", "brand", "category", "barcode") and isinstance(data[f], str)
+                    else data[f]
+                )
+                setattr(p, f, val)
     if "low_stock_threshold" in data and data["low_stock_threshold"] is not None:
         p.low_stock_threshold = q3(D(data["low_stock_threshold"]))
     db.flush()
@@ -259,25 +294,57 @@ def update_product(
         )
     return product_out(p, show_cost=True)
 
+
 @router.delete("/products/{pid}")
 def delete_product(
-    pid: int, db: Session = Depends(get_db), user: User = Depends(owner_only)
+    pid: int,
+    hard: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(owner_only),
 ):
     p = db.get(Product, pid)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
-    p.active = False  # never hard-delete: invoices reference products
-    audit.log(db, user, "PRODUCT_DEACTIVATED", "product", p.id)
-    return {"ok": True}
+    if hard:
+        has_invoices = (
+            db.execute(
+                select(InvoiceLine.id).where(InvoiceLine.product_id == pid).limit(1)
+            ).first()
+            is not None
+        )
+        if has_invoices:
+            raise ApiError(
+                409,
+                "PRODUCT_HAS_INVOICES",
+                "Impossible de supprimer définitivement un produit déjà vendu. Utilisez « Désactiver ».",
+            )
+        audit.log(
+            db,
+            user,
+            "PRODUCT_DELETED",
+            "product",
+            p.id,
+            details={"name": p.name_fr, "hard": True},
+        )
+        db.delete(p)
+        db.flush()
+        return {"ok": True, "mode": "deleted"}
+
+    p.active = False
+    audit.log(
+        db,
+        user,
+        "PRODUCT_DEACTIVATED",
+        "product",
+        p.id,
+        details={"name": p.name_fr, "hard": False},
+    )
+    return {"ok": True, "mode": "deactivated"}
 
 
 class UnitAddIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     factor: str | int | float
-
-
-
-
 
 
 @router.post("/products/{pid}/units", status_code=201)

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { AlertTriangle, Banknote, Plus, X } from "lucide-react";
+import { AlertTriangle, Banknote, Plus, ShoppingCart, X } from "lucide-react";
 import { api, errMsg, money, num, useApp, useFetch, modalStore } from "./App";
-
+import { MoneyField } from "./StockInputs";
+import { CustomerPicker, custParty, emptyCust, useCustomerInfo, type CustPick } from "./CustomerPicker";
 const DEPOSIT_METHODS = (fr: boolean): [string, string][] => [
   ["cash", fr ? "Espèces" : "نقداً"],
   ["orange", "Orange Money"],
@@ -82,10 +83,12 @@ export function CustomerCreditPage({ t, lang, setModal }: any) {
             <Banknote size={18} />
             {fr ? "Avance client" : "سلفة عميل"}
           </button>
-          <button className="btn primary" onClick={() => open("credit")}>
-            <Plus size={18} />
-            {fr ? "Crédit client" : "دين عميل"}
-          </button>
+          {(isOwner || user?.can_sell_credit) && (
+            <button className="btn primary" onClick={() => open("credit")}>
+              <Plus size={18} />
+              {fr ? "Crédit client" : "دين عميل"}
+            </button>
+          )}
         </div>
       </div>
       <div className="tabs">
@@ -272,5 +275,151 @@ export function CustomerCreditPage({ t, lang, setModal }: any) {
         </div>
       )}
     </>
+  );
+}
+export function CustomerCreditForm({ type, t, lang, close, notify }: any) {
+  const { user, refresh } = useApp();
+  const fr = lang === "fr";
+  const isCredit = type === "credit";
+  const canCredit = user?.role === "OWNER" || !!user?.can_sell_credit;
+  const [cust, setCust] = useState<CustPick>(emptyCust);
+  const [f, setF] = useState({ label: "", qty: "1", unit: "", price: "", amount: "", paid: "", method: "cash", note: "" });
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ref] = useState(() => crypto.randomUUID());
+  const info = useCustomerInfo(cust.id);
+  const set = (k: string) => (e: any) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const qty = Number(f.qty.replace(",", ".")) || 0;
+  const total = qty * (Number(f.price) || 0);
+  const paid = Number(f.paid) || 0;
+  const blocked = isCredit && !canCredit;
+
+  const submit = async (e: any) => {
+    e.preventDefault();
+    setErr("");
+    if (!cust.id) return setErr(fr ? "Sélectionnez ou créez un client." : "اختر عميلاً أو أنشئ واحداً.");
+    if (cust.id === "new" && (!cust.name.trim() || !cust.phone.trim()))
+      return setErr(fr ? "Nom et téléphone du client obligatoires." : "اسم العميل وهاتفه إلزاميان.");
+    setBusy(true);
+    try {
+      if (isCredit) {
+        if (total <= 0) throw new Error(fr ? "Indiquez le prix et la quantité." : "أدخل السعر والكمية.");
+        if (paid >= total) throw new Error(fr ? "L’acompte couvre déjà tout : ce n’est pas un crédit." : "الدفعة تغطي كل المبلغ.");
+        await api.post("/finance/customer-credit", {
+          ...custParty(cust),
+          lines: [{ label: f.label.trim() || null, unit_name: f.unit.trim() || "pièce", quantity: String(qty), unit_price: f.price }],
+          paid_amount: f.paid || null,
+          paid_method: f.method,
+          note: f.note.trim() || null,
+          client_ref: ref,
+        });
+      } else {
+        await api.post("/finance/customer-deposits", {
+          ...custParty(cust),
+          amount: f.amount,
+          method: f.method,
+          note: f.note.trim() || null,
+        });
+      }
+      refresh();
+      notify(isCredit ? (fr ? "Crédit enregistré" : "تم تسجيل الدين") : fr ? "Avance enregistrée" : "تم تسجيل السلفة");
+      close();
+    } catch (x: any) {
+      setErr(x?.message || "Erreur");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-layer">
+      <div className="modal-backdrop" onClick={close} />
+      <div className="modal">
+        <div className="modal-head">
+          <div>
+            <span>{isCredit ? <ShoppingCart /> : <Banknote />}</span>
+            <h2>{isCredit ? (fr ? "Crédit client" : "دين عميل") : fr ? "Avance client" : "سلفة عميل"}</h2>
+          </div>
+          <button type="button" onClick={close}>
+            <X />
+          </button>
+        </div>
+        <form onSubmit={submit}>
+          <CustomerPicker lang={lang} value={cust} onChange={setCust} allowNone={false} phoneRequired label={fr ? "Client" : "العميل"} />
+          {isCredit && cust.id && cust.id !== "new" && info.advance > 0 && (
+            <p className="muted">
+              {fr
+                ? `Ce client a une avance de ${money(info.advance, lang)}. Pour la déduire, enregistrez ensuite un paiement « Avance du client » sur sa dette.`
+                : `لدى هذا العميل سلفة ${money(info.advance, lang)}. لخصمها سجّل دفعة «سلفة العميل» على دينه.`}
+            </p>
+          )}
+          {isCredit ? (
+            <>
+              <label className="field">
+                <span>{fr ? "Article(s) pris" : "المنتج"}</span>
+                <div className="input-wrap">
+                  <input placeholder="Article Divers" value={f.label} onChange={set("label")} />
+                </div>
+              </label>
+              <div className="form-grid">
+                <label className="field">
+                  <span>{t.quantity}</span>
+                  <div className="input-wrap">
+                    <input required inputMode="decimal" value={f.qty} onChange={set("qty")} />
+                  </div>
+                </label>
+                <label className="field">
+                  <span>{fr ? "Unité" : "الوحدة"}</span>
+                  <div className="input-wrap">
+                    <input placeholder="pièce" value={f.unit} onChange={set("unit")} />
+                  </div>
+                </label>
+              </div>
+              <MoneyField label={fr ? "Prix unitaire" : "سعر الوحدة"} value={f.price} onChange={(x: string) => setF((s) => ({ ...s, price: x }))} />
+              <MoneyField label={fr ? "Acompte payé maintenant (optionnel)" : "دفعة مقدمة الآن (اختياري)"} required={false} value={f.paid} onChange={(x: string) => setF((s) => ({ ...s, paid: x }))} />
+              <p className="muted">
+                <b>{t.total}: {money(total, lang)}</b> · {fr ? "Reste dû (dette)" : "المتبقي (دين)"}: <b>{money(Math.max(0, total - paid), lang)}</b>
+              </p>
+            </>
+          ) : (
+            <MoneyField label={fr ? "Montant de l’avance" : "مبلغ السلفة"} value={f.amount} onChange={(x: string) => setF((s) => ({ ...s, amount: x }))} />
+          )}
+          {(!isCredit || paid > 0) && (
+            <label className="field">
+              <span>{isCredit ? (fr ? "Acompte payé en" : "الدفعة بواسطة") : fr ? "Reçu en" : "مستلم بواسطة"}</span>
+              <div className="select-wrap">
+                <select value={f.method} onChange={set("method")}>
+                  {DEPOSIT_METHODS(fr).map((m) => (
+                    <option key={m[0]} value={m[0]}>{m[1]}</option>
+                  ))}
+                </select>
+              </div>
+            </label>
+          )}
+          <label className="field">
+            <span>{fr ? "Note (optionnel)" : "ملاحظة (اختياري)"}</span>
+            <div className="input-wrap">
+              <input value={f.note} onChange={set("note")} />
+            </div>
+          </label>
+          {blocked && (
+            <p className="form-error">
+              <AlertTriangle size={15} />
+              {fr ? "Le propriétaire ne vous a pas autorisé à vendre à crédit." : "لم يسمح لك المالك بالبيع بالدين."}
+            </p>
+          )}
+          {err && (
+            <p className="form-error">
+              <AlertTriangle size={15} />
+              {err}
+            </p>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="btn secondary" onClick={close}>{t.back}</button>
+            <button className="btn primary" disabled={busy || blocked}>{t.save}</button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }

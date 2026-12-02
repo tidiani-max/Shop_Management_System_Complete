@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, errMsg, type SessionUser } from "./api";
 
 export type ShopInfo = { name: string; phone: string; city: string };
@@ -25,8 +25,13 @@ export function useFetch<T = any>(path: string | null) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
+  const lastPath = useRef<string | null>(null);
   useEffect(() => {
     if (!path) return;
+    if (lastPath.current !== path) {
+      setData(null); // never show old period numbers under a new period
+      lastPath.current = path;
+    }
     let alive = true;
     setLoading(true);
     api

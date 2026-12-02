@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CustomerCreditPage, CustomerCreditPage as CustomerCreditModal } from "./CustomerCredit";
+import { CustomerCreditPage, CustomerCreditForm } from "./CustomerCredit";
+import { CustomerPicker, custFullName, emptyCust, useCustomerInfo, type CustPick } from "./CustomerPicker";
 import { OwnerInsights } from "./Insights";
-import { AddPackagingForm, BASE_UNITS, MoneyField, PackagingBuilder } from "./StockInputs";
+import { AddPackagingForm, BASE_UNITS, MoneyField, PackagingBuilder, PhotoPicker } from "./StockInputs";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -126,7 +127,7 @@ const copy = {
     history: "Historique",
     settings: "Réglages",
     newSale: "Nouvelle vente",
-    search: "Rechercher un produit…",
+    search: "Rechercher un produit ou une marque…",
     cart: "Panier",
     total: "Total",
     payment: "Mode de paiement",
@@ -242,7 +243,7 @@ const copy = {
     history: "السجل",
     settings: "الإعدادات",
     newSale: "عملية بيع جديدة",
-    search: "ابحث عن منتج…",
+    search: "ابحث عن منتج أو ماركة…",
     cart: "السلة",
     total: "المجموع",
     payment: "طريقة الدفع",
@@ -374,7 +375,6 @@ const products = [
   },
 ];
 
-
 async function downloadDailyExcel(opts?: {
   period?: "day" | "week";
   dateFrom?: string;
@@ -490,7 +490,7 @@ function App() {
     setToken(null);
     setSession(null);
     setWorkers([]);
-    setScreen("login"); // shared laptop: straight to the login / quick-switch screen
+    setScreen("login");
     setPage("dashboard");
   };
 
@@ -525,7 +525,32 @@ function App() {
   useEffect(() => {
     if (session?.role === "OWNER") void loadWorkers();
   }, [session, bump]);
-
+    useEffect(() => {
+    if (!session || session.role !== "WORKER") return;
+    let alive = true;
+    const sync = () =>
+      api
+        .get<SessionUser>("/auth/me")
+        .then((me) => {
+          if (!alive) return;
+          setSession((cur) =>
+            cur &&
+            (cur.can_sell_credit !== me.can_sell_credit ||
+              cur.can_receive_stock !== me.can_receive_stock ||
+              cur.name !== me.name)
+              ? me
+              : cur,
+          );
+        })
+        .catch(() => {});
+    const id = window.setInterval(sync, 8000);
+    window.addEventListener("focus", sync);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+      window.removeEventListener("focus", sync);
+    };
+  }, [session?.id, session?.role]);
   if (booting || serverDown)
     return (
       <div className="app" style={{ display: "grid", placeItems: "center", minHeight: "100vh" }}>
@@ -539,68 +564,62 @@ function App() {
 
   return (
     <AppCtx.Provider value={{ user: session, shop, bump, refresh }}>
-    <div dir={rtl ? "rtl" : "ltr"} lang={lang} className={`app ${rtl ? "arabic" : ""}`}>
-      {screen === "welcome" && (
-        <Welcome t={t} lang={lang} setLang={setLang} setScreen={setScreen} />
-      )}
-      {screen === "login" && (
-        <Login
-          t={t}
-          lang={lang}
-          setLang={setLang}
-          setScreen={setScreen}
-          onAuth={onAuth}
-        />
-      )}
-      {screen === "signup" && (
-        <Signup
-          t={t}
-          lang={lang}
-          setLang={setLang}
-          setScreen={setScreen}
-          onAuth={onAuth}
-          initialized={initialized}
-          addWorker={addWorker}
-          notify={notify}
-        />
-      )}
-      {screen === "recovery" && (
-        <Recovery t={t} lang={lang} setScreen={setScreen} notify={notify} />
-      )}
-      {screen === "adminLogin" && (
-        <AdminLogin t={t} lang={lang} setLang={setLang} setScreen={setScreen} onAuth={onAuth} />
-      )}
-      {screen === "app" && (
-        <Shell
-          t={t}
-          lang={lang}
-          setLang={setLang}
-          role={role}
-          setRole={setRole}
-          page={page}
-          setPage={setPage}
-          online={online}
-          setOnline={setOnline}
-          notificationsOpen={notificationsOpen}
-          setNotificationsOpen={setNotificationsOpen}
-          modal={modal}
-          setModal={setModal}
-          notify={notify}
-          workers={workers}
-          setWorkers={setWorkers}
-          addWorker={addWorker}
-          logout={logout}
-        />
-      )}
-      {toast && (
-        <div className="toast">
-          <span className="toast-check">
-            <Check size={15} />
-          </span>
-          {toast}
-        </div>
-      )}
-    </div>
+      <div dir={rtl ? "rtl" : "ltr"} lang={lang} className={`app ${rtl ? "arabic" : ""}`}>
+        {screen === "welcome" && (
+          <Welcome t={t} lang={lang} setLang={setLang} setScreen={setScreen} />
+        )}
+        {screen === "login" && (
+          <Login t={t} lang={lang} setLang={setLang} setScreen={setScreen} onAuth={onAuth} />
+        )}
+        {screen === "signup" && (
+          <Signup
+            t={t}
+            lang={lang}
+            setLang={setLang}
+            setScreen={setScreen}
+            onAuth={onAuth}
+            initialized={initialized}
+            addWorker={addWorker}
+            notify={notify}
+          />
+        )}
+        {screen === "recovery" && (
+          <Recovery t={t} lang={lang} setScreen={setScreen} notify={notify} />
+        )}
+        {screen === "adminLogin" && (
+          <AdminLogin t={t} lang={lang} setLang={setLang} setScreen={setScreen} onAuth={onAuth} />
+        )}
+        {screen === "app" && (
+          <Shell
+            t={t}
+            lang={lang}
+            setLang={setLang}
+            role={role}
+            setRole={setRole}
+            page={page}
+            setPage={setPage}
+            online={online}
+            setOnline={setOnline}
+            notificationsOpen={notificationsOpen}
+            setNotificationsOpen={setNotificationsOpen}
+            modal={modal}
+            setModal={setModal}
+            notify={notify}
+            workers={workers}
+            setWorkers={setWorkers}
+            addWorker={addWorker}
+            logout={logout}
+          />
+        )}
+        {toast && (
+          <div className="toast">
+            <span className="toast-check">
+              <Check size={15} />
+            </span>
+            {toast}
+          </div>
+        )}
+      </div>
     </AppCtx.Provider>
   );
 }
@@ -818,19 +837,19 @@ function Login({ t, lang, setLang, setScreen, onAuth }: any) {
       )}
       <form onSubmit={submit}>
         {!pinUser && (
-        <Field
-          label={
-            selectedRole === "worker"
-              ? lang === "fr"
-                ? "Identifiant employé"
-                : "معرّف الموظف"
-              : t.phone
-          }
-          placeholder={selectedRole === "worker" ? "EMP-1234" : "PRO-1234"}
-          icon={<UserRound size={18} />}
-          value={identifier}
-          onChange={(e: any) => setIdentifier(e.target.value)}
-        />
+          <Field
+            label={
+              selectedRole === "worker"
+                ? lang === "fr"
+                  ? "Identifiant employé"
+                  : "معرّف الموظف"
+                : t.phone
+            }
+            placeholder={selectedRole === "worker" ? "EMP-1234" : "PRO-1234"}
+            icon={<UserRound size={18} />}
+            value={identifier}
+            onChange={(e: any) => setIdentifier(e.target.value)}
+          />
         )}
         <Field
           label={pinUser ? `PIN · ${pinUser.name}` : t.password}
@@ -1463,7 +1482,7 @@ function Recovery({ t, lang, setScreen, notify }: any) {
                 {t.worker}
               </button>
             </div>
-                        <Field
+            <Field
               label={langLabel(t, "Identifiant ou téléphone", "المعرّف أو الهاتف")}
               placeholder={role === "owner" ? "PRO-1234" : "EMP-1234"}
               icon={<UserRound size={18} />}
@@ -1672,7 +1691,8 @@ function Shell({
   const isAdmin = role === "admin";
   const { user: me, shop } = useApp();
   const { data: dash } = useFetch<any>(role === "owner" ? "/dashboard" : null);
-  const alertCount: number = dash?.low_stock?.length ?? 0;
+  const alertCount: number = (dash?.low_stock?.length ?? 0) + (dash?.pending_receipts ?? 0) + (dash?.pending_direct ?? 0);
+  const primaryIds = ["dashboard", "money", "stock", "profit"];
   const initials = (me?.name || "?").split(" ").map((x: string) => x[0]).slice(0, 2).join("").toUpperCase();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const nav: { id: Page; label: string; icon: any }[] = isAdmin
@@ -1753,10 +1773,7 @@ function Shell({
             <span>{isAdmin ? "Console support" : shop.name}</span>
           </div>
           <div className="top-actions">
-            <button
-              className="connection-pill"
-              type="button"
-            >
+            <button className="connection-pill" type="button">
               {online ? <Cloud size={16} /> : <CloudOff size={16} />}
               <span>{online ? t.connected : t.offline}</span>
             </button>
@@ -1811,7 +1828,7 @@ function Shell({
         </div>
       </main>
       <nav className="bottom-nav">
-        {(role === "owner" ? nav.slice(0, 4) : nav).map((n) => (
+        {(role === "owner" ? nav.filter((n) => primaryIds.includes(n.id)) : nav).map((n) => (
           <button
             key={n.id}
             className={page === n.id ? "active" : ""}
@@ -1823,7 +1840,7 @@ function Shell({
         ))}
         {role === "owner" && (
           <button
-            className={nav.slice(4).some((item) => item.id === page) ? "active" : ""}
+            className={nav.filter((n) => !primaryIds.includes(n.id)).some((item) => item.id === page) ? "active" : ""}
             onClick={() => setMobileMenuOpen(true)}
           >
             <Menu size={20} />
@@ -1868,6 +1885,8 @@ function Shell({
       )}
       {notificationsOpen && (
         <NotificationPanel
+          setPage={setPage}
+          setModal={setModal}
           t={t}
           lang={lang}
           close={() => setNotificationsOpen(false)}
@@ -1893,8 +1912,8 @@ function OwnerContent({ t, lang, page, setPage, setModal, notify, workers, setWo
   if (page === "dashboard") return <OwnerDashboard t={t} lang={lang} setPage={setPage} />;
   if (page === "money") return <MoneyPage t={t} lang={lang} setModal={setModal} notify={notify} />;
   if (page === "debts") return <DebtsPage t={t} lang={lang} setModal={setModal} />;
-  if (page === "stock") return <StockPage t={t} lang={lang} setModal={setModal} />;
-  if (page === "profit") return <ProfitPage t={t} lang={lang} setModal={setModal} />;
+  if (page === "stock") return <StockPage t={t} lang={lang} setModal={setModal} notify={notify} />;
+  if (page === "profit") return <ProfitPage t={t} lang={lang} setModal={setModal} notify={notify} />;
   if (page === "team")
     return (
       <TeamPage
@@ -2129,11 +2148,27 @@ function Activity({ icon, title, time, amount, lang, plus }: any) {
     </div>
   );
 }
+const kindLabel = (k: string, fr: boolean) =>
+  (({
+    SALE: fr ? "Ventes encaissées" : "مبيعات مقبوضة",
+    DEBT_REPAYMENT: fr ? "Remboursements clients" : "سداد ديون العملاء",
+    CUSTOMER_DEPOSIT: fr ? "Avances reçues" : "سلف مستلمة",
+    EXPENSE: fr ? "Dépenses (salaires, loyer…)" : "مصروفات",
+    STOCK_PURCHASE: fr ? "Achats de stock payés" : "مشتريات مخزون مدفوعة",
+    SUPPLIER_PAYMENT: fr ? "Paiements aux fournisseurs" : "دفعات للموردين",
+    DEPOSIT_REFUND: fr ? "Avances remboursées" : "سلف مستردة",
+    DEPOSIT_CANCEL: fr ? "Avances annulées" : "سلف ملغاة",
+    VOID_REVERSAL: fr ? "Ventes annulées" : "مبيعات ملغاة",
+    OPENING: fr ? "Solde initial" : "رصيد افتتاحي",
+    ADJUSTMENT: fr ? "Ajustements de caisse" : "تسويات الصندوق",
+  }) as Record<string, string>)[k] || k;
 
 function MoneyPage({ t, lang, setModal, notify }: any) {
   const { data: bal } = useFetch<any>("/finance/balances");
-  const today = new Date().toLocaleDateString("sv-SE");
-  const { data: led } = useFetch<any[]>(`/finance/ledger?date_from=${today}&date_to=${today}`);
+  const [period, setPeriod] = useState("day");
+  const fr = lang === "fr";
+  const { data: dsh } = useFetch<any>("/dashboard");
+  const { data: led } = useFetch<any[]>(`/finance/ledger?period=${period}&limit=500`);
   const icon = (k: string) =>
     k === "SALE" ? <ShoppingBag /> : k === "DEBT_REPAYMENT" ? <Users /> : k === "STOCK_PURCHASE" ? <Package /> : k === "SUPPLIER_PAYMENT" ? <CreditCard /> : <Wallet />;
   const label = (e: any) =>
@@ -2148,6 +2183,11 @@ function MoneyPage({ t, lang, setModal, notify }: any) {
   const income = rows.filter((e) => num(e.amount) > 0);
   const out = rows.filter((e) => num(e.amount) < 0);
   const by = bal?.by_method || {};
+  const real = rows.filter((e) => e.kind !== "OPENING");
+  const totalIn = real.filter((e) => num(e.amount) > 0).reduce((s, e) => s + num(e.amount), 0);
+  const totalOut = real.filter((e) => num(e.amount) < 0).reduce((s, e) => s + num(e.amount), 0);
+  const sums: Record<string, number> = {};
+  real.forEach((e) => (sums[e.kind] = (sums[e.kind] || 0) + num(e.amount)));
   return (
     <>
       <div className="page-heading row">
@@ -2160,6 +2200,23 @@ function MoneyPage({ t, lang, setModal, notify }: any) {
           {t.addExpense}
         </button>
       </div>
+      <PeriodFilter t={t} period={period} setPeriod={setPeriod} />
+      <section className="card">
+        <CardTitle title={fr ? "Résumé de la période choisie" : "ملخص الفترة المختارة"} />
+        <div className="summary-grid">
+          <Summary label={fr ? "Argent entré" : "الداخل"} value={money(totalIn, lang)} />
+          <Summary label={fr ? "Argent sorti" : "الخارج"} value={money(Math.abs(totalOut), lang)} />
+          <Summary label={fr ? "Net de la période" : "الصافي"} value={money(totalIn + totalOut, lang)} />
+        </div>
+        {Object.entries(sums).map(([k, v]) => (
+          <Activity key={k} icon={<Wallet />} title={kindLabel(k, fr)} time="" amount={Math.abs(v)} lang={lang} plus={v > 0} />
+        ))}
+        <div className="summary-grid" style={{ marginTop: 12 }}>
+          <Summary label={`${t.customersOwe} (${fr ? "à ce jour" : "حتى الآن"})`} value={money(num(dsh?.receivables), lang)} />
+          <Summary label={`${t.iOwe} (${fr ? "à ce jour" : "حتى الآن"})`} value={money(num(dsh?.payables), lang)} />
+        </div>
+      </section>
+      <p className="muted">{fr ? "Les soldes ci-dessous sont le total actuel en caisse : ils ne changent pas avec Jour / Semaine / Mois / Année." : "الأرصدة أدناه هي المجموع الحالي ولا تتغير حسب الفترة."}</p>
       <div className="balance-strip">
         <div>
           <span>{t.cash}</span>
@@ -2213,9 +2270,9 @@ function MoneyPage({ t, lang, setModal, notify }: any) {
 }
 
 function RegisterCard({ t, lang, notify }: any) {
-  const { refresh } = useApp();
+  const { user, refresh } = useApp();
   const { data: reg } = useFetch<any>("/finance/register/current");
-  const { data: regs } = useFetch<any[]>("/finance/registers");
+  const { data: regs } = useFetch<any[]>(user?.role === "OWNER" ? "/finance/register/history" : null);
   const [cash, setCash] = useState("");
   const [mobile, setMobile] = useState("");
   const [err, setErr] = useState("");
@@ -2240,6 +2297,19 @@ function RegisterCard({ t, lang, notify }: any) {
   return (
     <section className="card">
       <CardTitle title={reg ? (fr ? "Caisse ouverte · Clôture" : "الصندوق مفتوح · إغلاق") : fr ? "Ouvrir la caisse du jour" : "فتح صندوق اليوم"} />
+      <p className="muted">
+        {fr
+          ? "À quoi sert la caisse ? Elle vérifie l’argent du jour. OUVRIR : vous entrez l’argent que vous avez au début. FERMER : vous comptez l’argent à la fin ; le système montre la différence avec ce qu’il attendait. Une différence peut signaler une erreur ou un vol."
+          : "ما فائدة الصندوق؟ للتحقق من أموال اليوم. الفتح: أدخل المبلغ الموجود في البداية. الإغلاق: عدّ المبلغ في النهاية وسيعرض النظام الفرق مع المتوقع."}
+      </p>
+      {reg && (reg.movements || []).length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <small className="muted">{fr ? "Mouvements depuis l’ouverture" : "الحركات منذ الفتح"}</small>
+          {reg.movements.map((m: any, i: number) => (
+            <Activity key={i} icon={<Wallet />} title={`${kindLabel(m.kind, fr)} · ${m.account === "CASH" ? t.cash : "Mobile"}`} time="" amount={Math.abs(num(m.amount))} lang={lang} plus={num(m.amount) > 0} />
+          ))}
+        </div>
+      )}
       {reg && (
         <div className="summary-grid" style={{ marginBottom: 12 }}>
           <Summary label={fr ? "Ouverture espèces / mobile" : "الافتتاح نقد / موبايل"} value={`${money(num(reg.opening_cash), lang)} / ${money(num(reg.opening_mobile), lang)}`} />
@@ -2251,6 +2321,11 @@ function RegisterCard({ t, lang, notify }: any) {
           <Field label={reg ? (fr ? "Espèces comptées" : "النقد المعدود") : fr ? "Espèces en caisse" : "النقد في الصندوق"} type="number" step="0.01" icon={<Banknote size={18} />} value={cash} onChange={(e: any) => setCash(e.target.value)} />
           <Field label="Mobile Money" type="number" step="0.01" required={false} icon={<CreditCard size={18} />} value={mobile} onChange={(e: any) => setMobile(e.target.value)} />
         </div>
+        {reg && cash !== "" && (
+          <p className="muted">
+            {t.difference}: {money(num(cash) - num(reg.expected_cash), lang)} / {money(num(mobile || 0) - num(reg.expected_mobile), lang)}
+          </p>
+        )}
         {err && <p className="form-error"><AlertTriangle size={15} />{err}</p>}
         <button className="btn primary">{reg ? (fr ? "Clôturer la caisse" : "إغلاق الصندوق") : fr ? "Ouvrir la caisse" : "فتح الصندوق"}</button>
       </form>
@@ -2318,13 +2393,18 @@ function DebtsPage({ t, lang, setModal }: any) {
       </div>
       <section className="card table-card">
         <div className="people-list">
-                    {rows.map((r: any) => (
+          {rows.map((r: any) => (
             <div className="person-row" key={r.id}>
               <div className="person-avatar">{r.party_name.split(" ").map((x: string) => x[0]).join("").slice(0, 2)}</div>
               <div className="person-name">
                 <b>{r.party_name}</b>
                 <small>{ltr(r.phone || "")}</small>
                 {r.items?.length > 0 && <small>{r.items.join(" · ")}</small>}
+                {r.invoice_total != null && (
+                  <small>
+                    {fr ? "Commande" : "الطلب"}: {money(num(r.invoice_total), lang)} · {fr ? "payé" : "مدفوع"}: {money(num(r.invoice_paid), lang)} · {fr ? "avance utilisée" : "سلفة مستخدمة"}: {money(num(r.advance_at_order), lang)}
+                  </small>
+                )}
                 <small>
                   {new Date(r.created_at).toLocaleDateString(lang === "ar" ? "ar-MA" : "fr-FR")}
                   {r.recorded_by ? ` · ${fr ? "enregistré par" : "سجّله"} ${r.recorded_by}` : ""}
@@ -2373,12 +2453,12 @@ function DebtsPage({ t, lang, setModal }: any) {
   );
 }
 
-function StockPage({ t, lang, setModal, readOnly = false }: any) {
-  const { user } = useApp();
+function StockPage({ t, lang, setModal, notify, readOnly = false }: any) {
+  const { user, refresh } = useApp();
   const canReceive = user?.role === "OWNER" || !!user?.can_receive_stock;
   const [query, setQuery] = useState("");
   const { data } = useFetch<any[]>("/products");
-    const { data: receipts } = useFetch<any[]>("/stock/receipts?limit=30");
+  const { data: receipts } = useFetch<any[]>("/stock/receipts?limit=30");
   const isOwner = user?.role === "OWNER";
   const fr = lang === "fr";
   const rs = (s: string): [string, string] =>
@@ -2391,7 +2471,13 @@ function StockPage({ t, lang, setModal, readOnly = false }: any) {
       UNSET: [fr ? "Paiement non précisé" : "الدفع غير محدد", "amber"],
     } as any)[s] || [s, "amber"];
   const all = data || [];
-  const list = all.filter((p) => ((lang === "ar" && p.name_ar) || p.name_fr).toLowerCase().includes(query.toLowerCase()));
+  const ql = query.trim().toLowerCase();
+  const list = all.filter((p) => {
+    if (!ql) return true;
+    const label = ((lang === "ar" && p.name_ar) || p.name_fr || "").toLowerCase();
+    const brand = (p.brand || "").toLowerCase();
+    return label.includes(ql) || p.name_fr.toLowerCase().includes(ql) || brand.includes(ql);
+  });
   const low = all.filter((p) => num(p.stock_qty) > 0 && num(p.stock_qty) <= num(p.low_stock_threshold)).length;
   const out = all.filter((p) => num(p.stock_qty) <= 0).length;
   return (
@@ -2435,31 +2521,106 @@ function StockPage({ t, lang, setModal, readOnly = false }: any) {
           return (
             <div className="product-line" key={p.id}>
               <div className="product-id">
-                <span style={{ background: p.color || "#F0E9D5" }}>
-                  <Package size={20} />
+                <span style={{ background: p.color || "#F0E9D5", overflow: "hidden" }}>
+                  {p.image_url ? (
+                    <img src={p.image_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  ) : (
+                    <Package size={20} />
+                  )}
                 </span>
-                <b>{(lang === "ar" && p.name_ar) || p.name_fr}</b>
+                <div>
+                  <b>{(lang === "ar" && p.name_ar) || p.name_fr}</b>
+                  {p.brand && (
+                    <small style={{ display: "block", color: "var(--muted, #64748b)" }}>
+                      {fr ? `Marque : ${p.brand}` : `الماركة: ${p.brand}`}
+                    </small>
+                  )}
+                </div>
               </div>
               <strong>{formatNumber(q, lang)} {p.base_unit}</strong>
               <span>{money(num(p.price), lang)}</span>
               <span className={`badge ${q <= 0 ? "red" : q <= num(p.low_stock_threshold) ? "amber" : "green"}`}>
                 {q <= 0 ? t.out : q <= num(p.low_stock_threshold) ? t.low : lang === "fr" ? "Disponible" : "متوفر"}
               </span>
-              {!readOnly ? (
-                <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <button className="btn small secondary" onClick={() => { modalStore.data = { product: p }; setModal("adjust"); }}>
-                    {lang === "fr" ? "Corriger" : "تصحيح"}
-                  </button>
-                  <button className="icon-only" onClick={() => { modalStore.data = { product: p }; setModal("product"); }}>
-                    <ChevronRight size={18} />
-                  </button>
-                </span>
-              ) : <span />}
+               {!readOnly ? (
+  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0 }}>
+    <button
+      type="button"
+      className="btn small secondary"
+      onClick={() => {
+        modalStore.data = { product: p };
+        setModal("adjust");
+      }}
+    >
+      {lang === "fr" ? "Corriger" : "تصحيح"}
+    </button>
+    <button
+      type="button"
+      className="btn small secondary"
+      onClick={() => {
+        modalStore.data = { product: p };
+        setModal("product");
+      }}
+    >
+      {fr ? "Modifier" : "تعديل"}
+    </button>
+    {/* <button
+      type="button"
+      className="btn small secondary"
+      onClick={async () => {
+        try {
+          const token = getToken();
+          const res = await fetch(`http://127.0.0.1:8765/api/v1/products/${p.id}`, {
+            method: "DELETE",
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body?.message || body?.detail || body?.error || `HTTP ${res.status}`);
+          }
+          refresh();
+          notify(fr ? "Produit désactivé" : "تم تعطيل المنتج");
+        } catch (e: any) {
+          notify(e?.message || errMsg(e));
+        }
+      }}
+    >
+    </button> */}
+    <button
+      type="button"
+      className="btn small secondary"
+      onClick={async () => {
+        if (!window.confirm(fr ? `Supprimer définitivement « ${p.name_fr} » ?` : `حذف « ${p.name_fr} » نهائياً؟`)) {
+          return;
+        }
+        try {
+          const token = getToken();
+          const res = await fetch(`http://127.0.0.1:8765/api/v1/products/${p.id}?hard=true`, {
+            method: "DELETE",
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData?.message || errData?.detail || `HTTP ${res.status}`);
+          }
+          refresh();
+          notify(fr ? "Produit supprimé" : "تم حذف المنتج");
+        } catch (e) {
+          notify(errMsg(e));
+        }
+      }}
+    >
+      {fr ? "Supprimer" : "حذف"}
+    </button>
+  </div>
+) : (
+  <span />
+)}
             </div>
           );
         })}
       </section>
-            <section className="card">
+      <section className="card">
         <CardTitle title={fr ? "Dernières réceptions de stock" : "آخر عمليات استلام البضاعة"} />
         <div className="people-list">
           {(receipts || []).map((r: any) => {
@@ -2528,7 +2689,7 @@ function ReportsPage({ t, lang, notify, setModal }: any) {
           </button>
         </div>
       </div>
-            <div className="period" style={{ marginBottom: 12 }}>
+      <div className="period" style={{ marginBottom: 12 }}>
         {([["day", t.daily], ["week", t.weekly], ["month", t.monthly], ["year", t.yearly]] as const).map(([k, l]) => (
           <button key={k} type="button" className={activePeriod === k ? "active" : ""} onClick={() => setRange(k)}>{l}</button>
         ))}
@@ -2606,12 +2767,12 @@ function Summary({ label, value }: any) {
     </div>
   );
 }
-function ProfitPage({ t, lang, setModal }: any) {
+function ProfitPage({ t, lang, setModal, notify }: any) {
   const fr = lang === "fr";
   const [period, setPeriod] = useState("month");
-  const { data: d } = useFetch<any>(`/reports/profit?period=${period}`);
+  const { data: d, error } = useFetch<any>(`/reports/profit?period=${period}`);
   const { data: prods } = useFetch<any[]>("/products");
-  if (!d) return <div className="page-heading"><p>…</p></div>;
+  if (!d) return <div className="page-heading"><p>{error ? `⚠ ${error}` : "…"}</p></div>;
   const tot = d.totals;
   const unknown = num(tot.revenue_unknown);
   const addCost = (r: any) => {
@@ -2662,6 +2823,7 @@ function ProfitPage({ t, lang, setModal }: any) {
             : " الربح = سعر البيع − سعر الشراء. المالك وحده يعرف سعر الشراء. مشتريات المخزون ليست مصروفات: فهي داخلة في سعر شراء المنتجات المباعة."}
         </p>
       </div>
+      <PendingCosts lang={lang} notify={notify} />
       <section className="card">
         <CardTitle title={fr ? `Détail par ${gran.toLowerCase()}` : `التفصيل حسب ${gran}`} />
         <div className="people-list">
@@ -2716,23 +2878,65 @@ function ProfitPage({ t, lang, setModal }: any) {
     </>
   );
 }
+function PendingCosts({ lang, notify }: any) {
+  const fr = lang === "fr";
+  const { refresh } = useApp();
+  const { data } = useFetch<any[]>("/reports/pending-costs");
+  const [vals, setVals] = useState<Record<string, string>>({});
+  if (!data || data.length === 0) return null;
+  return (
+    <section className="card">
+      <CardTitle title={fr ? "Ventes directes : prix d’achat à ajouter" : "مبيعات مباشرة: أضف سعر الشراء"} />
+      <div className="people-list">
+        {data.map((g) => {
+          const k = String(g.line_ids[0]);
+          return (
+            <div className="person-row" key={k}>
+              <div className="person-name">
+                <b>{g.label}</b>
+                <small>{formatNumber(num(g.qty), lang)} {g.unit} · {money(num(g.revenue), lang)}</small>
+                <small>{ltr(g.receipt_no)} · {new Date(g.created_at).toLocaleString(lang === "ar" ? "ar-MA" : "fr-FR")}</small>
+              </div>
+              <MoneyField
+                label={fr ? `Prix d’achat / ${g.unit}` : "سعر الشراء للوحدة"}
+                value={vals[k] || ""}
+                onChange={(x: string) => setVals((s) => ({ ...s, [k]: x }))}
+              />
+              <button
+                className="btn small primary"
+                disabled={!vals[k]}
+                onClick={async () => {
+                  try {
+                    await api.post("/reports/pending-costs", { unit_cost: vals[k], line_ids: g.line_ids });
+                    notify(fr ? "Bénéfice calculé" : "تم احتساب الربح");
+                    refresh();
+                  } catch (e) {
+                    notify(errMsg(e));
+                  }
+                }}
+              >
+                {fr ? "Enregistrer" : "حفظ"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 function AlertsPage({ t, lang, notify }: any) {
-  const reviewStorageKey = `reviewed_alerts_${lang || "fr"}`;
-  const [reviewed, setReviewed] = useState<string[]>(() => {
+  const { data: rv, reload: reloadReviewed } = useFetch<string[]>("/alerts/reviewed");
+  const reviewed: string[] = rv || [];
+  const markReviewed = async (id: string) => {
     try {
-      const raw = localStorage.getItem(reviewStorageKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
+      await api.post("/alerts/reviewed", { id });
+      reloadReviewed();
+      notify(t.reviewed);
+    } catch (e) {
+      notify(errMsg(e));
     }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(reviewStorageKey, JSON.stringify(reviewed));
-    } catch {}
-  }, [reviewed, reviewStorageKey]);
+  };
   const { data: d } = useFetch<any>("/dashboard");
   const { data: regs } = useFetch<any[]>("/finance/register/history");
   const { data: au } = useFetch<any>("/admin/audit?limit=60");
@@ -2744,6 +2948,10 @@ function AlertsPage({ t, lang, notify }: any) {
   (au?.items || []).filter((a: any) => ["INVOICE_VOIDED", "PRICE_OVERRIDE", "ADMIN_PW_FAILED"].includes(a.action)).slice(0, 8).forEach((a: any) =>
     alerts.push({ id: `au${a.id}`, type: "warn", title: a.action === "INVOICE_VOIDED" ? (fr ? "Facture annulée" : "فاتورة ملغاة") : a.action === "PRICE_OVERRIDE" ? (fr ? "Prix modifié à la vente" : "تعديل سعر عند البيع") : fr ? "Mot de passe administrateur incorrect" : "كلمة مرور المدير خاطئة", text: `${a.actor || ""}${a.reason ? " " + a.reason : ""}`, amount: "", at: a.ts }),
   );
+  if (d?.pending_receipts > 0)
+    alerts.push({ id: "pr", type: "warn", title: fr ? "Réceptions sans prix d’achat" : "استلام بضاعة بلا سعر شراء", text: fr ? `${d.pending_receipts} à compléter dans Stock` : `${d.pending_receipts} بحاجة للإكمال في المخزون`, amount: "", at: null });
+  if (d?.pending_direct > 0)
+    alerts.push({ id: "pd", type: "warn", title: fr ? "Ventes directes sans prix d’achat" : "مبيعات مباشرة بلا سعر شراء", text: fr ? `${d.pending_direct} à compléter dans Bénéfice` : `${d.pending_direct} بحاجة للإكمال في الأرباح`, amount: "", at: null });
   (d?.low_stock || []).forEach((p: any) =>
     alerts.push({ id: `st${p.id}`, type: "warn", title: fr ? `Stock bas ${p.name_fr}` : `مخزون منخفض ${p.name_ar || p.name_fr}`, text: `${p.stock_qty} ${p.base_unit}`, amount: "", at: null }),
   );
@@ -2767,7 +2975,7 @@ function AlertsPage({ t, lang, notify }: any) {
               {a.at && <small>{new Date(a.at).toLocaleString(lang === "ar" ? "ar-MA" : "fr-FR")}</small>}
             </div>
             <strong>{a.amount}</strong>
-            <button className={`btn small ${reviewed.includes(a.id) ? "reviewed" : "secondary"}`} onClick={() => { setReviewed([...reviewed, a.id]); notify(t.reviewed); }}>
+            <button className={`btn small ${reviewed.includes(a.id) ? "reviewed" : "secondary"}`} onClick={() => markReviewed(a.id)}>
               {reviewed.includes(a.id) ? <Check size={16} /> : null}
               {reviewed.includes(a.id) ? t.reviewed : t.review}
             </button>
@@ -2834,6 +3042,9 @@ function TeamPage({ t, lang, workers, setModal, notify }: any) {
             </button>
             <button className="btn small secondary" onClick={() => patch(w.id, { can_sell_credit: !w.canCredit }, fr ? "Permission crédit modifiée" : "تم تغيير إذن الدين")}>
               {fr ? "Crédit" : "دين"}: {w.canCredit ? "✓" : "✗"}
+            </button>
+            <button className="btn small secondary" onClick={() => patch(w.id, { can_receive_stock: !w.canReceiveStock }, fr ? "Permission réception modifiée" : "تم تغيير إذن الاستلام")}>
+              {fr ? "Réception" : "استلام"}: {w.canReceiveStock ? "✓" : "✗"}
             </button>
             <button
               className="icon-only"
@@ -2923,7 +3134,6 @@ function WorkerSettingsPage({ t, lang, worker, setModal }: any) {
           <SettingsRow icon={<UserRound />} title={worker?.name} sub={worker?.username} />
           <SettingsRow icon={<LockKeyhole />} title={fr ? "Changer mon mot de passe" : "تغيير كلمة المرور"} sub="" onClick={() => open("chpw")} />
           <SettingsRow icon={<KeyRound />} title={fr ? "Code PIN rapide" : "رمز PIN سريع"} sub={fr ? "Pour changer d’utilisateur rapidement" : "لتبديل المستخدم بسرعة"} onClick={() => open("pin")} />
-        
           <SettingsRow icon={<Download />} title={fr ? "Rapport Excel du jour (WhatsApp)" : "تقرير إكسل اليومي (واتساب)"} sub={fr ? "Fichier .xlsx bilingue (FR / AR) prêt à envoyer" : "ملف إكسل ثنائي اللغة جاهز للإرسال"} onClick={() => open("excel_report")} />
         </section>
         <section className="card">
@@ -3037,6 +3247,13 @@ function POS({ t, lang, online, setModal, notify }: any) {
   const [cartOpen, setCartOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ref, setRef] = useState(() => crypto.randomUUID());
+  const [useAdv, setUseAdv] = useState(false);
+  const [paidNow, setPaidNow] = useState("");
+  const { user } = useApp();
+  const [buyerName, setBuyerName] = useState("");
+  const canCredit = user?.role === "OWNER" || !!user?.can_sell_credit;
+  const { data: hist } = useFetch<any>(customerId ? `/finance/customers/${customerId}/history` : null);
+  const advAvail = customerId ? num(hist?.deposit_balance) : 0;
   const { data: prods } = useFetch<any[]>("/products");
   const { data: custs } = useFetch<any[]>("/customers");
   const all = prods || [];
@@ -3048,7 +3265,16 @@ function POS({ t, lang, online, setModal, notify }: any) {
   );
   const unitPrice = (l: CartLine) => num(l.product.units.find((u: any) => u.name === l.unit)?.price);
   const total = useMemo(() => cart.reduce((s, l) => s + unitPrice(l) * l.qty, 0), [cart]);
+  const advUsedPreview = customerId && useAdv ? Math.min(advAvail, total) : 0;
+  const paidNum =
+    paidNow === ""
+      ? payment === "credit"
+        ? 0
+        : Math.max(0, total - advUsedPreview)
+      : Math.max(0, Number(paidNow) || 0);
+  const creditRemaining = Math.max(0, total - advUsedPreview - paidNum);
   const count = cart.length;
+  const dueNow = total - (useAdv ? Math.min(advAvail, total) : 0);
   const addProduct = (p: any) =>
     setCart((c) => {
       const ex = c.find((l) => l.product.id === p.id && l.unit === p.base_unit);
@@ -3061,16 +3287,27 @@ function POS({ t, lang, online, setModal, notify }: any) {
   const confirm = async () => {
     setBusy(true);
     try {
+      let targetCustomerId = customerId ? Number(customerId) : null;
+      if (!targetCustomerId && buyerName.trim()) {
+        const createdCust = await api.post("/customers", { name: buyerName.trim() });
+        targetCustomerId = createdCust?.id ?? null;
+        if (targetCustomerId) setCustomerId(String(targetCustomerId));
+      }
       const inv = await api.post("/invoices", {
         client_ref: ref,
         payment_method: payment,
-        customer_id: customerId ? Number(customerId) : null,
+        customer_id: targetCustomerId,
+        use_advance: Boolean(targetCustomerId && useAdv && advAvail > 0),
+        paid_method: payment === "credit" || creditRemaining > 0 ? "cash" : undefined,
+        paid_amount: paidNow !== "" ? paidNow : payment === "credit" ? "0" : undefined,
         lines: cart.map((l) => ({ product_id: l.product.id, unit_name: l.unit, quantity: String(l.qty) })),
       });
       receiptStore.invoice = inv;
       setCart([]);
       setCartOpen(false);
       setRef(crypto.randomUUID());
+      setUseAdv(false);
+      setPaidNow("");
       refresh();
       setModal("receipt");
       notify(t.saleSuccess);
@@ -3202,25 +3439,64 @@ function POS({ t, lang, online, setModal, notify }: any) {
                   ["moov", "Moov Money"],
                   ["credit", fr ? "À crédit" : "بالدين"],
                 ].map((x) => (
-                  <button className={payment === x[0] ? "active" : ""} onClick={() => setPayment(x[0])} key={x[0]}>
+                  <button type="button" className={payment === x[0] ? "active" : ""} onClick={() => setPayment(x[0])} key={x[0]}>
                     {x[0] === "cash" ? <Banknote /> : <CreditCard />}
                     <span>{x[1]}</span>
                   </button>
                 ))}
               </div>
+              {!customerId && (
+                <Field
+                  label={fr ? "Nom de l’acheteur" : "اسم المشتري"}
+                  required={false}
+                  icon={<UserRound size={18} />}
+                  value={buyerName}
+                  onChange={(e: any) => setBuyerName(e.target.value)}
+                />
+              )}
               <label className="field">
                 <span>{fr ? "Client" : "العميل"}{payment === "credit" ? " *" : ""}</span>
                 <div className="select-wrap">
-                  <select value={customerId} onChange={(e) => (e.target.value === "new" ? (modalStore.data = null, setModal("customer")) : setCustomerId(e.target.value))}>
+                  <select
+  value={customerId}
+  onChange={(e) => {
+    if (e.target.value === "new") {
+      modalStore.data = { onCreated: (c: any) => c?.id && setCustomerId(String(c.id)) };
+      setModal("customer");
+    } else {
+      setCustomerId(e.target.value);
+    }
+  }}
+>
                     <option value="">{fr ? "— Aucun" : "— بدون"}</option>
                     {(custs || []).map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
+                      <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ""}</option>
                     ))}
                     <option value="new">{fr ? "+ Nouveau client" : "+ عميل جديد"}</option>
                   </select>
                 </div>
               </label>
-              <button className="btn primary full sale-confirm" disabled={busy || total <= 0} onClick={confirm}>
+              {customerId && advAvail > 0 && (
+                <label className="permission-toggle">
+                  <span>
+                    <b>{fr ? "Utiliser l’avance" : "استخدام السلفة"}</b>
+                    <small>{fr ? "Disponible" : "المتاح"}: {money(advAvail, lang)} · {fr ? "à payer maintenant" : "المطلوب الآن"}: {money(dueNow, lang)}</small>
+                  </span>
+                  <input type="checkbox" checked={useAdv} onChange={(e) => setUseAdv(e.target.checked)} />
+                </label>
+              )}
+              {customerId && (
+                <Field label={fr ? "Montant payé maintenant (optionnel)" : "المبلغ المدفوع الآن (اختياري)"} required={false} type="number" value={paidNow} onChange={(e: any) => setPaidNow(e.target.value)} />
+              )}
+              <button
+  className="btn primary full sale-confirm"
+  disabled={
+    busy ||
+    total <= 0 ||
+    (creditRemaining > 0 && (!canCredit || (!customerId && !buyerName.trim())))
+  }
+  onClick={confirm}
+>
                 <Check size={19} />
                 {t.confirmSale}
               </button>
@@ -3312,12 +3588,31 @@ function AdminDashboard({ t, page, setModal, notify }: any) {
   );
 }
 
-function NotificationPanel({ t, lang, close, notify }: any) {
+function NotificationPanel({ t, lang, close, notify, setPage, setModal }: any) {
   const [read, setRead] = useState<number[]>([]);
   const { user } = useApp();
-  const { data: d } = useFetch<any>(user?.role === "OWNER" ? "/dashboard" : null);
-  const items: string[] = (d?.low_stock || []).map((p: any) =>
-    lang === "fr" ? `Stock bas : ${p.name_fr} (${p.stock_qty} ${p.base_unit})` : `مخزون منخفض: ${p.name_ar || p.name_fr}`,
+  const fr = lang === "fr";
+  const isOwner = user?.role === "OWNER";
+  const { data: d } = useFetch<any>(isOwner ? "/dashboard" : null);
+  const { data: recs } = useFetch<any[]>(isOwner ? "/stock/receipts?limit=50" : null);
+  const items: { text: string; page?: string; receipt?: any }[] = [];
+  (recs || [])
+    .filter((r: any) => r.status === "TO_COMPLETE")
+    .forEach((r: any) =>
+      items.push({
+        text: fr
+          ? `${r.received_by} a reçu ${r.quantity} ${r.unit_name || ""} de ${r.product} : ajoutez prix d’achat, paiement et fournisseur`
+          : `${r.received_by} استلم ${r.quantity} ${r.unit_name || ""} من ${r.product}: أضف سعر الشراء والدفع والمورد`,
+        receipt: r,
+      }),
+    );
+  if (d?.pending_direct > 0)
+    items.push({
+      text: fr ? `${d.pending_direct} vente(s) directe(s) sans prix d’achat` : `${d.pending_direct} بيع مباشر بلا سعر شراء`,
+      page: "profit",
+    });
+  (d?.low_stock || []).forEach((p: any) =>
+    items.push({ text: fr ? `Stock bas : ${p.name_fr} (${p.stock_qty} ${p.base_unit})` : `مخزون منخفض: ${p.name_ar || p.name_fr}` }),
   );
   return (
     <>
@@ -3326,16 +3621,30 @@ function NotificationPanel({ t, lang, close, notify }: any) {
         <div className="drawer-head">
           <div>
             <h2>{t.notifications}</h2>
-            <span>{items.length - read.length} {lang === "fr" ? "non lues" : "غير مقروءة"}</span>
+            <span>{items.length - read.length} {fr ? "non lues" : "غير مقروءة"}</span>
           </div>
           <button onClick={close}><X /></button>
         </div>
         <button className="mark-all" onClick={() => { setRead(items.map((_, i) => i)); notify(t.markAll); }}>{t.markAll}</button>
         <div className="notification-list">
           {items.map((item, i) => (
-            <button key={i} className={read.includes(i) ? "read" : ""} onClick={() => setRead([...read, i])}>
+            <button
+              key={i}
+              className={read.includes(i) ? "read" : ""}
+              onClick={() => {
+                setRead([...read, i]);
+                if (item.receipt) {
+                  modalStore.data = { receipt: item.receipt };
+                  setModal("complete_receipt");
+                  close();
+                } else if (item.page) {
+                  setPage(item.page);
+                  close();
+                }
+              }}
+            >
               <span className="notification-icon warning"><AlertTriangle /></span>
-              <div><b>{item}</b></div>
+              <div><b>{item.text}</b></div>
               {!read.includes(i) && <em />}
             </button>
           ))}
@@ -3348,7 +3657,7 @@ function NotificationPanel({ t, lang, close, notify }: any) {
 function Modal({ type, t, lang, close, notify, addWorker, setModal }: any) {
   if (type === "receipt") return <ReceiptModal t={t} lang={lang} close={close} notify={notify} />;
   if (type === "credit" || type === "deposit")
-    return <CustomerCreditModal type={type} t={t} lang={lang} close={close} notify={notify} setModal={setModal} />;
+    return <CustomerCreditForm type={type} t={t} lang={lang} close={close} notify={notify} />;
   if (type === "worker")
     return <WorkerAccountModal t={t} lang={lang} close={close} notify={notify} addWorker={addWorker} />;
   if (type === "creds") {
@@ -3395,19 +3704,41 @@ function PurchasePayFields({ v, setV, set, t, lang, suppliers, total }: any) {
   const status = v.pay_status || "paid";
   const paidNow = status === "paid" ? total : status === "credit" ? 0 : Math.min(total, Number((v.paid_amount || "").replace(",", ".")) || 0);
   const remaining = Math.max(0, total - paidNow);
+  const needSupplier = status !== "paid";
   const pills: [string, string][] = [
     ["paid", fr ? "Payé" : "مدفوع"],
     ["partial", fr ? "Payé en partie" : "مدفوع جزئياً"],
-    ["credit", fr ? "À crédit (rien payé)" : "بالدين (دون دفع)"],
+    ["credit", fr ? "À crédit (dette)" : "بالدين (دين)"],
   ];
   return (
     <>
+      <div className="field">
+        <span>{fr ? "Cet achat est…" : "هذا الشراء…"}</span>
+        <div className="category-pills">
+          {pills.map(([k, l]) => (
+            <button type="button" key={k} className={status === k ? "active" : ""} onClick={() => setV((x: any) => ({ ...x, pay_status: k }))}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {status === "partial" && (
+        <Field label={fr ? "Montant payé maintenant" : "المبلغ المدفوع الآن"} type="number" step="0.01" icon={<Banknote size={18} />} value={v.paid_amount || ""} onChange={set("paid_amount")} />
+      )}
+      {status !== "credit" && (
+        <label className="field">
+          <span>{fr ? "Payé avec" : "الدفع بواسطة"}</span>
+          <div className="select-wrap">
+            <select value={v.method} onChange={set("method")}>
+              {PAY_METHODS(t).map((m) => <option key={m[0]} value={m[0]}>{m[1]}</option>)}
+            </select>
+          </div>
+        </label>
+      )}
       <label className="field">
-        <span>{fr ? "Fournisseur" : "المورد"}{remaining > 0 ? " *" : ""}</span>
+        <span>{fr ? "Fournisseur (entreprise ou personne)" : "المورد (شركة أو شخص)"}{needSupplier ? " *" : ""}</span>
         <div className="select-wrap">
-          <select value={v.supplier_id || ""} onChange={set("supplier_id")}>
+          <select required={needSupplier} value={v.supplier_id || ""} onChange={set("supplier_id")}>
             <option value="">{fr ? "— Aucun" : "— بدون"}</option>
-            {(suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {(suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}{s.phone ? ` · ${s.phone}` : ""}</option>)}
             {user?.role === "OWNER" && <option value="new">{fr ? "+ Nouveau fournisseur" : "+ مورد جديد"}</option>}
           </select>
         </div>
@@ -3418,35 +3749,14 @@ function PurchasePayFields({ v, setV, set, t, lang, suppliers, total }: any) {
           <Field label={t.phone} required={false} icon={<UserRound size={18} />} value={v.supplier_phone || ""} onChange={set("supplier_phone")} />
         </div>
       )}
-      {total > 0 && (
-        <>
-          <div className="field">
-            <span>{fr ? "Cet achat est…" : "هذا الشراء…"}</span>
-            <div className="category-pills">
-              {pills.map(([k, l]) => (
-                <button type="button" key={k} className={status === k ? "active" : ""} onClick={() => setV((x: any) => ({ ...x, pay_status: k }))}>{l}</button>
-              ))}
-            </div>
-          </div>
-          {status === "partial" && (
-            <Field label={fr ? "Montant payé maintenant" : "المبلغ المدفوع الآن"} type="number" step="0.01" icon={<Banknote size={18} />} value={v.paid_amount || ""} onChange={set("paid_amount")} />
-          )}
-          {status !== "credit" && (
-            <label className="field">
-              <span>{t.payment}</span>
-              <div className="select-wrap">
-                <select value={v.method} onChange={set("method")}>
-                  {PAY_METHODS(t).map((m) => <option key={m[0]} value={m[0]}>{m[1]}</option>)}
-                </select>
-              </div>
-            </label>
-          )}
-          <p className="muted">
-            <b>{fr ? "Total achat" : "إجمالي الشراء"}: {money(total, lang)}</b>
-            {" · "}{fr ? "Payé" : "مدفوع"}: {money(paidNow, lang)}
-            {" · "}{fr ? "Reste à payer au fournisseur" : "المتبقي للمورد"}: <b>{money(remaining, lang)}</b>
-          </p>
-        </>
+      {total > 0 ? (
+        <p className="muted">
+          <b>{fr ? "Total achat" : "إجمالي الشراء"}: {money(total, lang)}</b>
+          {" · "}{fr ? "Payé" : "مدفوع"}: {money(paidNow, lang)}
+          {" · "}{fr ? "Reste à payer au fournisseur" : "المتبقي للمورد"}: <b>{money(remaining, lang)}</b>
+        </p>
+      ) : (
+        <p className="muted">{fr ? "Entrez le prix d’achat ci-dessus : le total, le paiement et la dette seront calculés. Sans prix, l’achat reste « à compléter »." : "أدخل سعر الشراء أعلاه ليُحسب الإجمالي والدفع والدين. بدونه يبقى الشراء «بحاجة للإكمال»."}</p>
       )}
     </>
   );
@@ -3458,15 +3768,19 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
   const ctx = modalStore.data || {};
   const editing = ctx.product;
   const isOwner = user?.role === "OWNER";
+  
   const [v, setV] = useState<Record<string, string>>(() => ({
+  
     method: "cash",
     unit: "",
     label: "",
     qty: "1",
-    ...(editing
+   ...(editing
       ? {
           name_fr: editing.name_fr,
           name_ar: editing.name_ar || "",
+          brand: editing.brand || "",
+          image_url: editing.image_url || "",
           base_unit: editing.base_unit,
           price: String(num(editing.price)),
           cost: String(num(editing.cost)),
@@ -3474,16 +3788,48 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
           threshold: String(num(editing.low_stock_threshold)),
           category: editing.category || "",
         }
-      : { base_unit: "Pièce", threshold: "5", stock_unit: "" }),
+      : { base_unit: "Pièce", threshold: "5", stock_unit: "", brand: "", image_url: "" }),
   }));
+const [customers, setCustomers] = useState<any[]>([]);
+
+useEffect(() => {
+  if (!["product", "receive", "quick"].includes(type)) return;
+  api.get("/customers")
+    .then((res: any) => {
+      const list = Array.isArray(res) ? res : res?.items || res?.customers || [];
+      setCustomers(list);
+    })
+    .catch(() => {});
+}, [type]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [qc, setQc] = useState<CustPick>(emptyCust);
+  const [quickRef] = useState(() => crypto.randomUUID());
+  const quickInfo = useCustomerInfo(type === "quick" ? qc.id : "");
   const set = (k: string) => (e: any) => setV((x) => ({ ...x, [k]: e.target.value }));
   const { data: prods } = useFetch<any[]>(type === "receive" ? "/products" : null);
   const prod = type === "receive" ? (prods || []).find((p) => String(p.id) === v.product_id) : null;
-  const { data: suppliers } = useFetch<any[]>(type === "receive" || type === "complete_receipt" ? "/suppliers" : null);
+  const debtDir = v.dir || ctx.direction || "RECEIVABLE";
+  const { data: debtCusts } = useFetch<any[]>(type === "debt" && debtDir === "RECEIVABLE" ? "/customers" : null);
+  const { data: suppliers } = useFetch<any[]>(
+    type === "receive" || type === "complete_receipt" || (type === "product" && isOwner && !editing) || (type === "debt" && debtDir === "PAYABLE")
+      ? "/suppliers"
+      : null,
+  );
   const qn = type === "complete_receipt" ? num(ctx.receipt?.unit_qty) : Number((v.qty || "").replace(",", ".")) || 0;
   const purchaseTotal = Math.round(Number(v.cost || 0) * qn * 100) / 100;
+  const prodQty = Number((v.stock_qty || "").replace(",", ".")) || 0;
+  const prodFactor = v.stock_unit ? Number(parseUnits(v.units || "").find((u) => u.name === v.stock_unit)?.factor) || 1 : 1;
+  const prodTotal = Math.round(Number(v.cost || 0) * prodQty * prodFactor * 100) / 100;
+  const qQty = Number((v.qty || "1").replace(",", ".")) || 0;
+  const qTotal = qQty * (Number((v.price || "0").replace(",", ".")) || 0);
+  const quickUseAdv = quickInfo.advance > 0 && v.use_adv !== "0";
+  const qAdv = quickUseAdv ? Math.min(quickInfo.advance, qTotal) : 0;
+  const qCredit = v.method === "credit";
+  const qPay = qCredit
+    ? Math.max(0, Math.min(Number((v.paid_now || "0").replace(",", ".")) || 0, qTotal - qAdv))
+    : Math.max(0, qTotal - qAdv);
+  const qDebt = Math.max(0, qTotal - qAdv - qPay);
   const ensureSupplier = async (): Promise<number | null> => {
     if (v.supplier_id === "new") {
       const s = await api.post("/suppliers", { name: v.supplier_name, phone: v.supplier_phone || null });
@@ -3503,14 +3849,20 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
   };
   const titles: Record<string, string> = {
     adjust: fr ? "Corriger le stock" : "تصحيح المخزون",
-        complete_receipt: fr ? "Compléter l’achat (prix et paiement)" : "إكمال الشراء (السعر والدفع)",
-    expense: t.addExpense, debt: t.addDebt, payment: t.recordPayment,
+    complete_receipt: fr ? "Compléter l’achat (prix et paiement)" : "إكمال الشراء (السعر والدفع)",
+    expense: t.addExpense,
+    debt: t.addDebt,
+    payment: t.recordPayment,
     product: editing ? (fr ? "Modifier le produit" : "تعديل المنتج") : t.addProduct,
-    quick: fr ? "Vente directe" : "بيع مباشر", receive: fr ? "Réception de stock" : "استلام بضاعة",
-    void: fr ? "Annuler la facture" : "إلغاء الفاتورة", customer: fr ? "Nouveau client" : "عميل جديد",
-    backup: fr ? "Sauvegarde" : "نسخ احتياطي", restore: fr ? "Restaurer" : "استعادة",
+    quick: fr ? "Vente directe" : "بيع مباشر",
+    receive: fr ? "Réception de stock" : "استلام بضاعة",
+    void: fr ? "Annuler la facture" : "إلغاء الفاتورة",
+    customer: fr ? "Nouveau client" : "عميل جديد",
+    backup: fr ? "Sauvegarde" : "نسخ احتياطي",
+    restore: fr ? "Restaurer" : "استعادة",
     adminpw: fr ? "Mot de passe administrateur" : "كلمة مرور المدير",
-    chpw: fr ? "Changer mon mot de passe" : "تغيير كلمة المرور", pin: fr ? "Code PIN rapide" : "رمز PIN سريع",
+    chpw: fr ? "Changer mon mot de passe" : "تغيير كلمة المرور",
+    pin: fr ? "Code PIN rapide" : "رمز PIN سريع",
   };
   const submit = async (e: any) => {
     e.preventDefault();
@@ -3518,27 +3870,71 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
     setErr("");
     try {
       let msg = fr ? "Enregistré avec succès" : "تم الحفظ بنجاح";
-      if (type === "expense") await api.post("/finance/expenses", { description: v.description, amount: v.amount, method: v.method });
-      else if (type === "debt") await api.post("/finance/debts", { direction: ctx.direction || "RECEIVABLE", party_name: v.person, amount: v.amount });
+      if (type === "expense") await api.post("/finance/expenses", { description: v.description, amount: v.amount, method: v.method, category: v.category || null });
+      else if (type === "debt") {
+        const pid = v.party_id ? Number(v.party_id) : null;
+        await api.post("/finance/debts", {
+          direction: debtDir,
+          party_id: pid,
+          party_name: pid ? null : v.person,
+          phone: pid ? null : v.phone || null,
+          amount: v.amount,
+          category: debtDir === "PAYABLE" ? v.category || null : null,
+          as_expense: debtDir === "PAYABLE" && !!v.category,
+          note: v.note || null,
+        });
+      }
       else if (type === "payment") {
         if (v.method === "deposit") await api.post(`/finance/debts/${ctx.debt.id}/apply-deposit`, { amount: v.amount });
         else await api.post(`/finance/debts/${ctx.debt.id}/payments`, { amount: v.amount, method: v.method });
       }
       else if (type === "customer") {
-        await api.post("/customers", { name: v.person, phone: v.phone || null });
+        const rawBal = Math.abs(Number((v.balance || "0").replace(",", ".")) || 0);
+        const signedBal = v.balance_kind === "advance" ? -rawBal : rawBal;
+        const created = await api.post("/customers", {
+          name: v.person,
+          phone: v.phone || null,
+          balance: String(signedBal),
+          balance_type: v.balance_kind || "debt",
+        });
+        ctx.onCreated?.(created);
       } else if (type === "product") {
-        const body: any = { name_fr: v.name_fr, name_ar: v.name_ar || null, category: v.category || null, price: v.price, cost: v.cost || "0", image_url: ((v.image_url ?? editing?.image_url) || "").trim() || null, units: parseUnits(v.units || ""), low_stock_threshold: v.threshold || "5" };
+        const body: any = {
+          name_fr: v.name_fr,
+          name_ar: v.name_ar || null,
+          brand: (v.brand || "").trim() || null,
+          category: v.category || null,
+          price: v.price,
+          cost: v.cost || "0",
+          image_url: ((v.image_url ?? editing?.image_url) || "").trim() || null,
+          units: parseUnits(v.units || ""),
+          low_stock_threshold: v.threshold || "5",
+        };
         if (editing) await api.patch(`/products/${editing.id}`, { ...body, admin_password: v.admin_password });
         else {
           const st = (v.stock_qty || "").replace(",", ".");
+          const hasStock = !!st && Number(st) > 0;
+          let buy: any = {};
+          if (isOwner && hasStock && Number(v.cost) > 0) {
+            const pf = payFields(prodTotal);
+            const sid = await ensureSupplier();
+            buy = {
+              initial_unit_cost: String(Math.round(Number(v.cost) * prodFactor * 1000) / 1000),
+              supplier_id: sid,
+              ...pf,
+            };
+          } else if (isOwner && hasStock && v.pay_status && v.pay_status !== "paid") {
+            throw new Error(fr ? "Entrez le coût d’achat pour enregistrer un achat à crédit ou partiel." : "أدخل تكلفة الشراء لتسجيل شراء بالدين أو جزئي.");
+          }
           await api.post("/products", {
             ...body,
             base_unit: v.base_unit,
-            initial_stock: st && Number(st) > 0 ? st : null,
-            initial_stock_unit: st && Number(st) > 0 && v.stock_unit ? v.stock_unit : null,
+            initial_stock: hasStock ? st : null,
+            initial_stock_unit: hasStock && v.stock_unit ? v.stock_unit : null,
+            ...buy,
           });
         }
-            } else if (type === "adjust") {
+      } else if (type === "adjust") {
         await api.post("/stock/adjust", {
           product_id: ctx.product.id,
           new_qty_base: (v.new_qty || "").replace(",", "."),
@@ -3547,8 +3943,10 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
         });
         msg = fr ? "Stock corrigé" : "تم تصحيح المخزون";
       } else if (type === "receive") {
+        if (isOwner && !v.cost && v.pay_status && v.pay_status !== "paid")
+          throw new Error(fr ? "Entrez le prix d’achat pour enregistrer un achat à crédit ou partiel." : "أدخل سعر الشراء لتسجيل شراء بالدين أو جزئي.");
         const body: any = { product_id: Number(v.product_id), unit_name: v.unit || null, quantity: v.qty };
-        const sid = await ensureSupplier();
+        const sid = isOwner ? await ensureSupplier() : null;
         if (sid) body.supplier_id = sid;
         if (isOwner && v.cost) Object.assign(body, { unit_cost: v.cost }, payFields(purchaseTotal));
         await api.post("/stock/receive", body);
@@ -3557,7 +3955,24 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
         await api.post(`/stock/receipts/${ctx.receipt.id}/complete`, { unit_cost: v.cost, supplier_id: sid, ...payFields(purchaseTotal) });
         msg = fr ? "Achat enregistré" : "تم تسجيل الشراء";
       } else if (type === "quick") {
-        const inv = await api.post("/invoices", { payment_method: v.method, lines: [{ label: v.label || null, unit_name: v.unit || "pièce", quantity: v.qty, unit_price: v.price }] });
+        let customerId: number | null = null;
+        if (qc.id === "new") {
+          if (!qc.name.trim()) throw new Error(fr ? "Nom du client requis." : "اسم العميل مطلوب.");
+          const c = await api.post("/customers", { name: custFullName(qc), phone: qc.phone.trim() || null });
+          customerId = c.id;
+          setQc({ ...emptyCust, id: String(c.id) });
+        } else if (qc.id) customerId = Number(qc.id);
+        if (qCredit && !customerId)
+          throw new Error(fr ? "Sélectionnez ou créez un client pour une vente à crédit." : "اختر عميلاً أو أنشئ واحداً للبيع بالدين.");
+        const inv = await api.post("/invoices", {
+          client_ref: quickRef,
+          payment_method: v.method,
+          customer_id: customerId,
+          use_advance: Boolean(customerId && quickUseAdv),
+          paid_method: qCredit ? v.paid_method || "cash" : undefined,
+          paid_amount: qCredit ? String(qPay) : undefined,
+          lines: [{ label: v.label || null, unit_name: v.unit || "pièce", quantity: String(qQty), unit_price: v.price }],
+        });
         receiptStore.invoice = inv;
         refresh();
         setModal("receipt");
@@ -3596,6 +4011,18 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
         if (v.new1 !== v.new2) throw new Error(fr ? "Les deux mots de passe diffèrent." : "كلمتا المرور مختلفتان.");
         await api.post("/auth/change-password", { current_password: v.current, new_password: v.new1 });
       } else if (type === "pin") await api.post("/auth/pin", { pin: v.pin });
+      if (v.customer_id && v.mode_sale && v.mode_sale !== "none") {
+        const cust = customers.find((c: any) => String(c.id) === String(v.customer_id));
+        const amt = Math.max(0, Number((v.sale_total || v.price || "0").replace(",", ".")) || 0);
+        if (cust && amt > 0) {
+          const curBal = Number(cust.balance ?? cust.deposit_balance ?? cust.debt ?? 0);
+          if (v.mode_sale === "credit") {
+            await api.patch(`/customers/${cust.id}`, { balance: curBal + amt }).catch(() => {});
+          } else if (v.mode_sale === "advance" && curBal < 0) {
+            await api.patch(`/customers/${cust.id}`, { balance: Math.min(0, curBal + amt) }).catch(() => {});
+          }
+        }
+      }
       refresh();
       notify(msg);
       close();
@@ -3615,13 +4042,106 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
       </div>
     </label>
   );
-    const pw = (label?: string, required = true) => (
+  const pw = (label?: string, required = true) => (
     <>
       <Field label={label || (fr ? "Mot de passe administrateur" : "كلمة مرور المدير")} type="password" placeholder="••••••••" required={required} icon={<ShieldCheck size={18} />} value={v.admin_password || ""} onChange={set("admin_password")} />
       <p className="muted">{fr ? "C’est le mot de passe administrateur créé à l’ouverture de la boutique, différent du mot de passe de connexion." : "هي كلمة مرور المدير التي أنشئت عند فتح المتجر، وتختلف عن كلمة مرور الدخول."}</p>
     </>
   );
-  const Icon = type === "expense" ? Wallet : type === "product" ||type === "receive" || type === "adjust" || type === "complete_receipt" ? Package : type === "quick" ? ShoppingCart : type === "void" || type === "adminpw" ? ShieldCheck : Users;
+  const renderCustomerAndPayment = (defaultAmount: number) => {
+    const canCredit = isOwner || !!user?.can_sell_credit;
+    const selectedCust = customers.find((c: any) => String(c.id) === String(v.customer_id || ""));
+    const rawBal = Number(selectedCust?.balance ?? selectedCust?.deposit_balance ?? selectedCust?.debt ?? 0);
+    const custAdvance = rawBal < 0 ? Math.abs(rawBal) : Number(selectedCust?.deposit_balance ?? 0) || 0;
+    const custDebt = rawBal > 0 ? rawBal : Number(selectedCust?.debt ?? 0) || 0;
+    const chosenMode = v.mode_sale || "none";
+    const effectiveMode = chosenMode === "advance" && custAdvance <= 0 ? "none" : chosenMode;
+
+    return (
+      <>
+        <label className="field">
+          <span>{fr ? "Client (optionnel)" : "العميل (اختياري)"}</span>
+          <div className="select-wrap">
+            <select
+              value={v.customer_id || ""}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                const nextCust = customers.find((c: any) => String(c.id) === nextId);
+                const nextRaw = Number(nextCust?.balance ?? nextCust?.deposit_balance ?? nextCust?.debt ?? 0);
+                const nextAdv = nextRaw < 0 ? Math.abs(nextRaw) : Number(nextCust?.deposit_balance ?? 0) || 0;
+                setV((s) => ({
+                  ...s,
+                  customer_id: nextId,
+                  mode_sale: s.mode_sale === "advance" && nextAdv <= 0 ? "none" : s.mode_sale,
+                }));
+              }}
+            >
+              <option value="">{fr ? "— Aucun client —" : "— بدون عميل —"}</option>
+              {customers.map((c: any) => {
+                const b = Number(c.balance ?? c.deposit_balance ?? c.debt ?? 0);
+                const tag = b > 0
+                  ? (fr ? `Dette: ${b}` : `دين: ${b}`)
+                  : b < 0
+                  ? (fr ? `Avance: ${Math.abs(b)}` : `سلفة: ${Math.abs(b)}`)
+                  : "0";
+                return (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name} ({tag})
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        </label>
+
+        {selectedCust && (
+          <p className="muted">
+            {custAdvance > 0
+              ? (fr ? `Ce client a une avance de ${money(custAdvance, lang)}` : `هذا العميل لديه سلفة قدرها ${money(custAdvance, lang)}`)
+              : custDebt > 0
+              ? (fr ? `Ce client a une dette de ${money(custDebt, lang)}` : `هذا العميل عليه دين قدره ${money(custDebt, lang)}`)
+              : (fr ? "Solde client : 0 FCFA (ni dette ni avance)" : "رصيد العميل: 0 FCFA")}
+          </p>
+        )}
+
+        <label className="field">
+          <span>{fr ? "Règlement / Vente liée" : "الدفع / البيع المرتبط"}</span>
+          <div className="select-wrap">
+            <select
+              value={effectiveMode}
+              onChange={(e) => setV((s) => ({ ...s, mode_sale: e.target.value }))}
+            >
+              <option value="none">{fr ? "— Sans règlement client —" : "— بدون تسوية عميل —"}</option>
+              <option value="cash">{fr ? "Espèces" : "نقداً"}</option>
+              <option value="orange">Orange Money</option>
+              <option value="moov">Moov Money</option>
+              <option value="wave">Wave</option>
+              {canCredit && (
+                <option value="credit">{fr ? "Dette (ajouter à la dette)" : "دين (إضافة إلى الدين)"}</option>
+              )}
+              {custAdvance > 0 && (
+                <option value="advance">
+                  {fr ? `Avance (déduire de ${money(custAdvance, lang)})` : `سلفة (خصم من ${money(custAdvance, lang)})`}
+                </option>
+              )}
+            </select>
+          </div>
+        </label>
+
+        {effectiveMode !== "none" && (
+          <MoneyField
+            label={fr ? "Montant concerné" : "المبلغ"}
+            required={false}
+            icon={<Banknote size={18} />}
+            value={v.sale_total ?? (defaultAmount > 0 ? String(defaultAmount) : "")}
+            onChange={(x: string) => setV((s) => ({ ...s, sale_total: x }))}
+          />
+        )}
+      </>
+    );
+  };
+
+  const Icon = type === "expense" ? Wallet : type === "product" || type === "receive" || type === "adjust" || type === "complete_receipt" ? Package : type === "quick" ? ShoppingCart : type === "void" || type === "adminpw" ? ShieldCheck : Users;
   return (
     <div className="modal-layer">
       <div className="modal-backdrop" onClick={close} />
@@ -3639,14 +4159,60 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
               <Field label={t.description} placeholder={fr ? "Ex. Transport" : "مثال: النقل"} icon={<FileText size={18} />} value={v.description || ""} onChange={set("description")} />
               <Field label={t.amount} placeholder="0" type="number" step="0.01" icon={<Banknote size={18} />} value={v.amount || ""} onChange={set("amount")} />
               {pm}
+              <label className="field">
+                <span>{t.category}</span>
+                <div className="select-wrap">
+                  <select value={v.category || ""} onChange={set("category")}>
+                    <option value="">—</option>
+                    {["Salaire", "Loyer", "Transport", "Électricité", "Autre"].map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+              </label>
             </>
           )}
-          {type === "debt" && (
-            <>
-              <Field label={fr ? "Nom de la personne" : "اسم الشخص"} placeholder={fr ? "Nom complet" : "الاسم الكامل"} icon={<UserRound size={18} />} value={v.person || ""} onChange={set("person")} />
-              <Field label={t.amount} placeholder="0" type="number" step="0.01" icon={<Banknote size={18} />} value={v.amount || ""} onChange={set("amount")} />
-            </>
-          )}
+                    {type === "debt" && (() => {
+            const isPay = debtDir === "PAYABLE";
+            const people = (isPay ? suppliers : debtCusts) || [];
+            return (
+              <>
+                <div className="field">
+                  <span>{fr ? "Type" : "النوع"}</span>
+                  <div className="category-pills">
+                    <button type="button" className={!isPay ? "active" : ""} onClick={() => setV((s) => ({ ...s, dir: "RECEIVABLE", party_id: "" }))}>{fr ? "On me doit" : "مدين لي"}</button>
+                    <button type="button" className={isPay ? "active" : ""} onClick={() => setV((s) => ({ ...s, dir: "PAYABLE", party_id: "" }))}>{fr ? "Je dois" : "عليّ دين"}</button>
+                  </div>
+                </div>
+                {isPay && (
+                  <label className="field">
+                    <span>{fr ? "Pour quoi ?" : "لأي غرض؟"}</span>
+                    <div className="select-wrap">
+                      <select value={v.category || ""} onChange={set("category")}>
+                        <option value="">{fr ? "Fournisseur / ancienne dette (pas une dépense)" : "مورد / دين قديم (ليس مصروفاً)"}</option>
+                        {["Loyer", "Électricité", "Eau", "Salaire", "Transport", "Autre"].map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                  </label>
+                )}
+                <label className="field">
+                  <span>{isPay ? (fr ? "À qui je dois (entreprise ou personne)" : "لمن أدين (شركة أو شخص)") : fr ? "Qui me doit" : "من يدين لي"}</span>
+                  <div className="select-wrap">
+                    <select value={v.party_id || ""} onChange={set("party_id")}>
+                      <option value="">{fr ? "+ Nouvelle personne / entreprise" : "+ شخص / شركة جديدة"}</option>
+                      {people.map((p: any) => <option key={p.id} value={String(p.id)}>{p.name}{p.phone ? ` · ${p.phone}` : ""}</option>)}
+                    </select>
+                  </div>
+                </label>
+                {!v.party_id && (
+                  <div className="form-grid">
+                    <Field label={fr ? "Nom" : "الاسم"} icon={<UserRound size={18} />} value={v.person || ""} onChange={set("person")} />
+                    <Field label={t.phone} required={false} icon={<UserRound size={18} />} value={v.phone || ""} onChange={set("phone")} />
+                  </div>
+                )}
+                <Field label={t.amount} placeholder="0" type="number" step="0.01" icon={<Banknote size={18} />} value={v.amount || ""} onChange={set("amount")} />
+                <Field label={fr ? "Note (optionnel)" : "ملاحظة (اختياري)"} required={false} icon={<FileText size={18} />} value={v.note || ""} onChange={set("note")} />
+              </>
+            );
+          })()}
           {type === "payment" && (
             <>
               <p className="muted">{ctx.debt?.party_name} {t.remaining}: {money(num(ctx.debt?.balance), lang)}</p>
@@ -3668,12 +4234,36 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
             <>
               <Field label={fr ? "Nom du client" : "اسم العميل"} icon={<UserRound size={18} />} value={v.person || ""} onChange={set("person")} />
               <Field label={t.phone} required={false} icon={<UserRound size={18} />} value={v.phone || ""} onChange={set("phone")} />
+              <label className="field">
+                <span>{fr ? "Type de solde initial" : "نوع الرصيد الابتدائي"}</span>
+                <div className="select-wrap">
+                  <select
+                    value={v.balance_kind || "debt"}
+                    onChange={(e) => setV((s) => ({ ...s, balance_kind: e.target.value }))}
+                  >
+                    <option value="debt">{fr ? "Dette (le client doit)" : "دين (على العميل)"}</option>
+                    <option value="advance">{fr ? "Avance (le magasin doit au client)" : "سلفة (للمتجر على العميل)"}</option>
+                  </select>
+                </div>
+              </label>
+              <MoneyField
+                label={
+                  v.balance_kind === "advance"
+                    ? (fr ? "Avance initiale" : "السلفة الابتدائية")
+                    : (fr ? "Dette initiale" : "الدين الابتدائي")
+                }
+                required={false}
+                icon={<Banknote size={18} />}
+                value={v.balance || ""}
+                onChange={(x: string) => setV((s) => ({ ...s, balance: x }))}
+              />
             </>
           )}
-                    {type === "product" && (
+          {type === "product" && (
             <>
               <Field label={fr ? "Nom du produit" : "اسم المنتج"} placeholder={fr ? "Ex. Chewing-gum menthe" : "مثال: علكة"} icon={<Package size={18} />} value={v.name_fr || ""} onChange={set("name_fr")} />
-              <Field label={fr ? "URL de la photo (optionnel)" : "رابط الصورة (اختياري)"} placeholder="https://..." required={false} icon={<Package size={18} />} value={v.image_url || ""} onChange={set("image_url")} />
+              <Field label={fr ? "Marque (optionnel)" : "الماركة (اختياري)"} required={false} placeholder={fr ? "Ex. Nestlé, Colgate…" : "مثال: نستله، كولجيت…"} icon={<TagIcon />} value={v.brand || ""} onChange={set("brand")} />
+              <PhotoPicker fr={fr} value={v.image_url ?? editing?.image_url ?? ""} onChange={(x: string) => setV((s) => ({ ...s, image_url: x }))} />
               {editing ? (
                 <Field label={fr ? "Unité de base" : "وحدة البيع الأساسية"} disabled icon={<Box size={18} />} value={v.base_unit || ""} onChange={() => {}} />
               ) : (
@@ -3737,25 +4327,30 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                       <p className="muted"><b>{formatNumber(+(q * f).toFixed(3), lang)} {v.base_unit}</b>{v.stock_unit ? ` = ${formatNumber(q, lang)} ${v.stock_unit} × ${formatNumber(f, lang)}` : ""} {fr ? "seront ajoutés au stock" : "ستضاف إلى المخزون"}</p>
                     ) : null;
                   })()}
+                  {isOwner && prodQty > 0 && (
+                    <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={prodTotal} />
+                  )}
                 </>
               )}
               {!editing && !isOwner && (
                 <p className="muted">{fr ? "Le prix de vente ne pourra plus être changé que par le propriétaire (mot de passe administrateur)." : "لن يتمكن من تغيير سعر البيع بعد ذلك إلا المالك (بكلمة مرور المدير)."}</p>
               )}
               <Field label={fr ? "Catégorie" : "الفئة"} required={false} icon={<Box size={18} />} value={v.category || ""} onChange={set("category")} />
-              {editing && pw(fr ? "Mot de passe administrateur (seulement si prix, coût ou unités changent)" : "كلمة مرور المدير (فقط عند تغيير السعر أو التكلفة أو الوحدات)", false)}
+              {editing && pw(fr ? "Mot de passe administrateur" : "كلمة مرور المدير", false)}
+              <button type="button" className="btn small secondary" onClick={() => { modalStore.data = null; setModal("product"); }}>
+                <Plus size={15} />
+                {fr ? "Produit introuvable ? Le créer" : "المنتج غير موجود؟ أنشئه"}
+              </button>
             </>
           )}
-          
-
-                    {type === "receive" && (
+          {type === "receive" && (
             <>
               <label className="field">
                 <span>{fr ? "Produit" : "المنتج"}</span>
                 <div className="select-wrap">
                   <select required value={v.product_id || ""} onChange={(e) => setV({ ...v, product_id: e.target.value, unit: "" })}>
                     <option value="">—</option>
-                    {(prods || []).map((p) => <option key={p.id} value={p.id}>{p.name_fr}</option>)}
+                    {(prods || []).map((p) => <option key={p.id} value={p.id}>{p.name_fr}{p.brand ? ` · ${p.brand}` : ""}</option>)}
                   </select>
                 </div>
               </label>
@@ -3786,7 +4381,7 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                 <p className="muted">{fr ? "Seul le propriétaire entre le prix d’achat. Cette réception sera marquée « prix d’achat à compléter »." : "المالك وحده يدخل سعر الشراء. سيتم تعليم هذا الاستلام «سعر الشراء بحاجة للإكمال»."}</p>
               )}
               {isOwner && !v.cost && <p className="muted">{fr ? "Prix d’achat laissé vide : il restera « à compléter » (jamais considéré comme 0)." : "سعر الشراء فارغ: سيبقى «بحاجة للإكمال» ولن يُعتبر صفراً."}</p>}
-              <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={isOwner ? purchaseTotal : 0} />
+              {isOwner && <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={purchaseTotal} />}
               {prod && (() => {
                 const q = Number((v.qty || "").replace(",", ".")) || 0;
                 const f = Number(prod.units.find((u: any) => u.name === (v.unit || prod.base_unit))?.factor) || 1;
@@ -3814,11 +4409,11 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
               <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={purchaseTotal} />
             </>
           )}
-
           {type === "adjust" && (
             <>
               <p className="muted">
                 <b>{(lang === "ar" && ctx.product?.name_ar) || ctx.product?.name_fr}</b>
+                {ctx.product?.brand ? ` · ${ctx.product.brand}` : ""}
                 {" · "}{fr ? "Stock actuel (système)" : "المخزون الحالي"}: <b>{formatNumber(num(ctx.product?.stock_qty), lang)} {ctx.product?.base_unit}</b>
               </p>
               <Field label={fr ? `Quantité réellement comptée (en ${ctx.product?.base_unit})` : "الكمية المعدودة فعلياً"} type="number" step="0.001" icon={<Box size={18} />} value={v.new_qty || ""} onChange={set("new_qty")} />
@@ -3827,8 +4422,23 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
               <p className="muted">{fr ? "L’ancienne et la nouvelle quantité sont enregistrées dans l’historique. Rien n’est effacé." : "تُسجَّل الكمية القديمة والجديدة في السجل ولا يُحذف شيء."}</p>
             </>
           )}
-          {type === "quick" && (
+                    {type === "quick" && (
             <>
+              <CustomerPicker
+                lang={lang}
+                value={qc}
+                onChange={setQc}
+                label={fr ? "Client (optionnel — dette / avance)" : "العميل (اختياري — دين / سلفة)"}
+              />
+              {qc.id && qc.id !== "new" && quickInfo.advance > 0 && (
+                <label className="permission-toggle">
+                  <span>
+                    <b>{fr ? "Déduire de l’avance de ce client ?" : "خصم من سلفة هذا العميل؟"}</b>
+                    <small>{fr ? "Avance disponible" : "السلفة المتاحة"}: {money(quickInfo.advance, lang)}</small>
+                  </span>
+                  <input type="checkbox" checked={quickUseAdv} onChange={(e) => setV((s) => ({ ...s, use_adv: e.target.checked ? "1" : "0" }))} />
+                </label>
+              )}
               <Field label={fr ? "Article" : "المنتج"} required={false} placeholder="Article Divers" icon={<FileText size={18} />} value={v.label} onChange={set("label")} />
               <div className="form-grid">
                 <Field label={t.quantity} type="number" step="0.001" icon={<Box size={18} />} value={v.qty} onChange={set("qty")} />
@@ -3838,7 +4448,37 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
                 {["pièce", "litre", "kg", "paquet", "boîte", "carton"].map((u) => <option key={u} value={u} />)}
               </datalist>
               <MoneyField label={fr ? "Prix unitaire" : "سعر الوحدة"} icon={<Banknote size={18} />} value={v.price || ""} onChange={(x: string) => setV((s) => ({ ...s, price: x }))} />
-              {pm}
+              <label className="field">
+                <span>{t.payment}</span>
+                <div className="select-wrap">
+                  <select value={v.method} onChange={set("method")}>
+                    {PAY_METHODS(t).map((m) => <option key={m[0]} value={m[0]}>{m[1]}</option>)}
+                    {(isOwner || user?.can_sell_credit) && <option value="credit">{fr ? "À crédit (dette)" : "بالدين"}</option>}
+                  </select>
+                </div>
+              </label>
+              {qCredit && (
+                <>
+                  {!qc.id && <p className="muted">{fr ? "Choisissez ou créez un client : la dette sera ajoutée à ses dettes." : "اختر عميلاً أو أنشئ واحداً: سيُضاف الدين إلى ديونه."}</p>}
+                  <MoneyField label={fr ? "Payé maintenant (optionnel)" : "المدفوع الآن (اختياري)"} required={false} icon={<Banknote size={18} />} value={v.paid_now || ""} onChange={(x: string) => setV((s) => ({ ...s, paid_now: x }))} />
+                  {qPay > 0 && (
+                    <label className="field">
+                      <span>{fr ? "Versement payé en" : "الدفعة بواسطة"}</span>
+                      <div className="select-wrap">
+                        <select value={v.paid_method || "cash"} onChange={set("paid_method")}>
+                          {PAY_METHODS(t).map((m) => <option key={m[0]} value={m[0]}>{m[1]}</option>)}
+                        </select>
+                      </div>
+                    </label>
+                  )}
+                </>
+              )}
+              <p className="muted">
+                <b>{t.total}: {money(qTotal, lang)}</b>
+                {qAdv > 0 && <> · {fr ? "avance utilisée" : "سلفة مستخدمة"}: {money(qAdv, lang)}</>}
+                {" · "}{fr ? "à payer maintenant" : "المطلوب الآن"}: {money(qPay, lang)}
+                {qDebt > 0 && <> · <b>{fr ? "reste en dette" : "المتبقي دين"}: {money(qDebt, lang)}</b></>}
+              </p>
             </>
           )}
           {type === "void" && (
@@ -3920,7 +4560,7 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
           {err && <p className="form-error"><AlertTriangle size={15} />{err}</p>}
           <div className="modal-actions">
             <button type="button" className="btn secondary" onClick={close}>{t.back}</button>
-            <button className="btn primary" disabled={busy}>
+            <button type="submit" className="btn primary" disabled={busy}>
               {type === "excel_report" ? (fr ? "Télécharger Excel (.xlsx)" : "تحميل ملف إكسل (.xlsx)") : type === "backup" ? (fr ? "Choisir le dossier" : "اختيار المجلد") : t.save}
               <Check size={17} />
             </button>
@@ -3929,6 +4569,10 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
       </div>
     </div>
   );
+}
+
+function TagIcon() {
+  return <ShoppingBag size={18} />;
 }
 
 function WorkerAccountModal({ t, lang, close, notify, addWorker }: any) {
@@ -4012,17 +4656,15 @@ function ReceiptModal({ t, lang, close, notify }: any) {
         const f = await window.shopDesktop.savePdf?.(size, inv.receipt_no);
         if (f) notify(lang === "fr" ? "PDF enregistré" : "تم حفظ PDF");
       } else if (await window.shopDesktop.printReceipt?.(size)) notify(lang === "fr" ? "Impression envoyée" : "تم إرسال الطباعة");
-    } else window.print(); // browser: choose a printer or "Save as PDF"
+    } else window.print();
   };
   const shareText = () => {
     const text = [inv.shop.name, inv.receipt_no, ...inv.lines.map((l: any) => `${l.label} ${l.quantity} ${l.unit_name} = ${l.line_total}`), `TOTAL ${inv.total} FCFA`].join("\n");
     void navigator.clipboard?.writeText(text);
     notify(lang === "fr" ? "Reçu copié" : "تم نسخ الإيصال");
   };
-  if (!inv) return null;
   const bodyRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
-  // Width of the preview area's content box (padding, scrollbar and scrollbar-gutter excluded)
   const [avail, setAvail] = useState(0);
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -4031,16 +4673,15 @@ function ReceiptModal({ t, lang, close, notify }: any) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // The paper's real width lives in CSS (--paper-w on .paper-58/-80/-A4): single source of truth.
   const paperW = (() => {
     const el = paperRef.current;
     const v = el ? parseFloat(getComputedStyle(el).getPropertyValue("--paper-w")) : NaN;
     return Number.isFinite(v) && v > 0 ? v : 0;
   })();
   const fit = avail > 0 && paperW > 0 ? Math.min(1, Math.floor((avail / paperW) * 1000) / 1000) : 1;
-  // Re-measure after the size class changes so a stale --paper-w is never used
   const [, force] = useState(0);
   useLayoutEffect(() => force((n) => n + 1), [size]);
+  if (!inv) return null;
   return (
     <div className="modal-layer receipt-layer">
       <div className="modal-backdrop" onClick={close} />
@@ -4102,6 +4743,12 @@ function ReceiptModal({ t, lang, close, notify }: any) {
               <b>{inv.payment_method === "cash" ? t.cash : inv.payment_method === "credit" ? (lang === "fr" ? "À crédit" : "بالدين") : inv.payment_method}</b>
               <span>{lang === "fr" ? "Montant payé" : "المبلغ المدفوع"}</span>
               <b>{money(num(inv.paid_amount), lang)}</b>
+              {num(inv.advance_used) > 0 && (
+                <>
+                  <span>{lang === "fr" ? "Avance utilisée" : "سلفة مستخدمة"}</span>
+                  <b>{money(num(inv.advance_used), lang)}</b>
+                </>
+              )}
             </div>
             <p className="receipt-thanks">
               {t.thanks}
@@ -4137,12 +4784,10 @@ function ReceiptModal({ t, lang, close, notify }: any) {
   );
 }
 
-// Isolate Latin phone numbers / IDs so RTL text can't reorder them
 const ltr = (value: string) => `\u2066${value}\u2069`;
 function money(value: number, lang: Lang) {
   const locale = lang === "ar" ? "ar-MA" : "fr-FR";
   const text = `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value)} FCFA`;
-  // Keep "amount FCFA" in reading order inside RTL text (LRI … PDI isolate)
   return lang === "ar" ? `\u2066${text}\u2069` : text;
 }
 function hhmm(iso: string, lang: Lang) {
@@ -4159,7 +4804,6 @@ function formatDate(lang: Lang) {
     year: "numeric",
   }).format(new Date());
 }
-export { api, errMsg, money, num, waitForServer }; // along with your existing exports in App.tsx
+export { api, errMsg, money, num, waitForServer };
 export { AppCtx, modalStore, receiptStore, useApp, useFetch };
 export default App;
- 

@@ -17,7 +17,7 @@ from ..models import (Customer, CustomerBalanceEntry, Debt, DebtPayment, Expense
                       Product, RegisterSession, StockReceipt, Supplier, User, utcnow)
 from ..services import audit
 from ..services import invoices as inv_svc
-from ..services.finance import METHODS, add_ledger, balances, deposit_balance, range_bounds
+from ..services.finance import METHODS, add_ledger, balances, deposit_balance, range_bounds, resolve_period
 from ..services.units import ZERO, D, q2
 
 router = APIRouter(prefix="/finance", tags=["finance"])
@@ -36,15 +36,16 @@ def get_balances(db: Session = Depends(get_db), user: User = Depends(owner_only)
 
 
 @router.get("/ledger")
-def ledger(date_from: date | None = None, date_to: date | None = None, limit: int = Query(200, le=1000),
+def ledger(period: str | None = None, date_from: date | None = None, date_to: date | None = None,
+           limit: int = Query(200, le=1000),
            db: Session = Depends(get_db), user: User = Depends(owner_only)):
     stmt = select(LedgerEntry).order_by(LedgerEntry.id.desc()).limit(limit)
-    if date_from or date_to:
-        a, b = range_bounds(date_from, date_to)
+    if period or date_from or date_to:
+        d1, d2 = resolve_period(period, date_from, date_to)
+        a, b = range_bounds(d1, d2)
         stmt = stmt.where(LedgerEntry.created_at >= a, LedgerEntry.created_at < b)
     return [{"id": e.id, "account": e.account, "method": e.method, "amount": str(e.amount), "kind": e.kind,
              "note": e.note, "created_at": e.created_at.isoformat()} for e in db.execute(stmt).scalars()]
-
 
 class OpeningIn(BaseModel):
     cash: str | int | float = 0
@@ -101,11 +102,16 @@ def _debt_out(db: Session, d: Debt) -> dict:
     party = db.get(Customer, d.customer_id) if d.customer_id else db.get(Supplier, d.supplier_id)
     items: list[str] = []
     recorded_by = None
+    invoice_info: dict = {}
     receipt = None
     if d.invoice_id:
         inv = db.get(Invoice, d.invoice_id)
         if inv:
             items = [f"{l.label} × {l.unit_qty} {l.unit_name}" for l in inv.lines]
+            adv = sum((-e.amount for e in db.execute(select(CustomerBalanceEntry).where(
+                CustomerBalanceEntry.invoice_id == inv.id, CustomerBalanceEntry.kind == "APPLY")).scalars()), ZERO)
+            invoice_info = {"invoice_total": str(inv.total), "invoice_paid": str(inv.paid_amount),
+                            "advance_at_order": str(adv)}
             w = db.get(User, inv.worker_id)
             recorded_by = w.name if w else None
     elif d.direction == "PAYABLE":
@@ -120,7 +126,7 @@ def _debt_out(db: Session, d: Debt) -> dict:
         u = db.get(User, p.user_id)
         payments.append({"amount": str(p.amount), "method": p.method, "by": u.name if u else "?",
                          "created_at": p.created_at.isoformat()})
-    return {"id": d.id, "direction": d.direction, "party_id": party.id if party else None,
+    return {**invoice_info, "id": d.id, "direction": d.direction, "party_id": party.id if party else None,
             "party_name": party.name if party else "?",
             "supplier_name": party.name if (d.direction == "PAYABLE" and party) else None,
             "phone": party.phone if party else None,
@@ -160,11 +166,12 @@ class DebtIn(BaseModel):
     phone: str | None = None
     amount: str | int | float
     note: str | None = None
+    category: str | None = None
+    as_expense: bool = False
 
 
 @router.post("/debts", status_code=201)
 def add_debt(body: DebtIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
-    """Manual debt (e.g. old notebook debts). Creating a debt does NOT touch cash or revenue."""
     amt = q2(D(body.amount, "montant"))
     if amt <= 0:
         raise ApiError(422, "INVALID_AMOUNT", "Montant invalide.")
@@ -179,13 +186,19 @@ def add_debt(body: DebtIn, db: Session = Depends(get_db), user: User = Depends(o
         party = model(name=body.party_name.strip(), phone=body.phone)
         db.add(party)
         db.flush()
-    d = Debt(direction=direction, original_amount=amt, balance=amt, note=body.note,
+    note = " · ".join(x.strip() for x in (body.category, body.note) if x and x.strip())[:255] or None
+    d = Debt(direction=direction, original_amount=amt, balance=amt, note=note,
              customer_id=party.id if direction == "RECEIVABLE" else None,
              supplier_id=party.id if direction == "PAYABLE" else None)
     db.add(d)
     db.flush()
+    if direction == "PAYABLE" and body.as_expense:
+        desc = f"{(body.category or 'Dépense').strip()} — {party.name}"
+        db.add(Expense(description=desc[:200], category=(body.category or None), amount=amt,
+                       method="credit", user_id=user.id))
+    audit.log(db, user, "MANUAL_DEBT", "debt", d.id,
+              details={"direction": direction, "amount": str(amt), "expense": bool(body.as_expense)})
     return _debt_out(db, d)
-
 
 class RepayIn(BaseModel):
     amount: str | int | float
@@ -500,8 +513,16 @@ def _reg_out(r: RegisterSession) -> dict:
 @router.get("/register/current")
 def register_current(db: Session = Depends(get_db), user: User = Depends(staff)):
     r = db.execute(select(RegisterSession).where(RegisterSession.status == "OPEN")).scalars().first()
-    return _reg_out(r) if r else None
-
+    if not r:
+        return None
+    out, b = _reg_out(r), balances(db)
+    out["expected_cash"], out["expected_mobile"] = str(b["CASH"]), str(b["MOBILE"])
+    moves: dict[tuple, Decimal] = {}
+    for e in db.execute(select(LedgerEntry).where(LedgerEntry.created_at >= r.opened_at)).scalars():
+        k = (e.account, e.kind)
+        moves[k] = moves.get(k, ZERO) + e.amount
+    out["movements"] = [{"account": a, "kind": k, "amount": str(v)} for (a, k), v in moves.items()]
+    return out
 
 class OpenIn(BaseModel):
     opening_cash: str | int | float

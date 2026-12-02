@@ -116,6 +116,7 @@ class Product(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name_fr: Mapped[str] = mapped_column(String(160))
     name_ar: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
     category: Mapped[str | None] = mapped_column(String(60), nullable=True)
     barcode: Mapped[str | None] = mapped_column(String(60), nullable=True)
     base_unit: Mapped[str] = mapped_column(String(40))
@@ -329,10 +330,13 @@ class CustomerBalanceEntry(Base):
     method: Mapped[str | None] = mapped_column(String(10), nullable=True)
     debt_id: Mapped[int | None] = mapped_column(ForeignKey("debts.id"), nullable=True)
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True)
-    reverses_id: Mapped[int | None] = mapped_column(ForeignKey("customer_balance_entries.id"), nullable=True)
+    reverses_id: Mapped[int | None] = mapped_column(
+        ForeignKey("customer_balance_entries.id"), nullable=True
+    )
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
 
 class StockReceipt(Base):
     """One row per stock entry: who received it, supplier, cost, and whether it is paid.
@@ -357,6 +361,7 @@ class StockReceipt(Base):
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
+
 class SupplierDebt(Base):
     __tablename__ = "supplier_debts"
 
@@ -373,7 +378,9 @@ class SupplierDebt(Base):
         nullable=True,
     )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    paid_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    paid_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
     due_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
