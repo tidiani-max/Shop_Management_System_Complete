@@ -13,7 +13,7 @@
     !insertmacro MUI_HEADER_TEXT "Données existantes" "Que faire des données d'une installation précédente ?"
     ${NSD_CreateLabel} 0 0 100% 24u "Que voulez-vous faire des ventes, du stock, des clients et des crédits déjà enregistrés ?"
     Pop $0
-    ${NSD_CreateFirstRadioButton} 0 34u 100% 12u "Conserver mes données existantes (recommandé)"
+    ${NSD_CreateRadioButton} 0 34u 100% 12u "Conserver mes données existantes (recommandé)"
     Pop $RadioKeep
     ${NSD_Check} $RadioKeep
     ${NSD_CreateRadioButton} 0 54u 100% 12u "Supprimer toutes mes anciennes données et repartir de zéro"
