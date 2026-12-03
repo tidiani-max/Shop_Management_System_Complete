@@ -1,17 +1,16 @@
-!include nsDialogs.nsh
-!include LogicLib.nsh
+!macro customWelcomePage
+  !include nsDialogs.nsh
+  !include LogicLib.nsh
 
-!ifndef BUILD_UNINSTALLER
   Var DataDialog
   Var RadioKeep
   Var RadioDelete
   Var DeleteData
 
   Function DataChoiceCreate
-
     nsDialogs::Create 1018
     Pop $DataDialog
-    !insertmacro MUI_HEADER_TEXT "Données existantes" "Des données d'une installation précédente ont été trouvées."
+    !insertmacro MUI_HEADER_TEXT "Données existantes" "Que faire des données d'une installation précédente ?"
     ${NSD_CreateLabel} 0 0 100% 24u "Que voulez-vous faire des ventes, du stock, des clients et des crédits déjà enregistrés ?"
     Pop $0
     ${NSD_CreateFirstRadioButton} 0 34u 100% 12u "Conserver mes données existantes (recommandé)"
@@ -33,9 +32,7 @@
       StrCpy $DeleteData 0
     ${EndIf}
   FunctionEnd
-!endif
 
-!macro customWelcomePage
   !insertmacro MUI_PAGE_WELCOME
   Page custom DataChoiceCreate DataChoiceLeave
 !macroend
