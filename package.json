@@ -36,7 +36,8 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh"
     },
     "mac": { "category": "public.app-category.business", "target": ["dmg"] },
     "dmg": { "title": "Shop Management" }
