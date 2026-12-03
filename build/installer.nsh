@@ -8,9 +8,7 @@
   Var DeleteData
 
   Function DataChoiceCreate
-    ${IfNot} ${FileExists} "$APPDATA\Shop Management\shop.db"
-      Abort
-    ${EndIf}
+
     nsDialogs::Create 1018
     Pop $DataDialog
     !insertmacro MUI_HEADER_TEXT "Données existantes" "Des données d'une installation précédente ont été trouvées."
