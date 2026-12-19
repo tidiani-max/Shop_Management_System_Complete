@@ -63,7 +63,8 @@ type Page =
   | "history"
   | "alerts"
   | "team"
-  | "credit"
+    | "credit"
+  | "expenses"
   | "settings";
 type WorkerAccount = {
   id: number;
@@ -1708,6 +1709,7 @@ function Shell({
             { id: "sales", label: t.sales, icon: ShoppingCart },
             { id: "stock", label: t.stock, icon: Package },
             { id: "credit", label: lang === "fr" ? "Crédits clients" : "ديون العملاء", icon: Users },
+            { id: "expenses", label: lang === "fr" ? "Mes dépenses" : "مصروفاتي", icon: Wallet },
             { id: "history", label: t.history, icon: History },
             { id: "settings", label: t.settings, icon: Settings },
           ]
@@ -2178,7 +2180,9 @@ function MoneyPage({ t, lang, setModal, notify }: any) {
         ? lang === "fr" ? "Remboursement client" : "سداد دين عميل"
         : e.kind === "VOID_REVERSAL"
           ? lang === "fr" ? "Annulation de vente" : "إلغاء عملية بيع"
-          : e.note || e.kind;
+          : e.kind === "EXPENSE" && e.by
+            ? `${e.note || e.kind} · ${e.by}`
+            : e.note || e.kind;
   const rows = led || [];
   const income = rows.filter((e) => num(e.amount) > 0);
   const out = rows.filter((e) => num(e.amount) < 0);
@@ -3154,6 +3158,54 @@ function WorkerSettingsPage({ t, lang, worker, setModal }: any) {
   );
 }
 
+function WorkerExpensesPage({ t, lang, setModal }: any) {
+  const fr = lang === "fr";
+  const { data } = useFetch<any[]>("/finance/expenses");
+  const rows = data || [];
+  const total = rows.reduce((s, e) => s + num(e.amount), 0);
+  const mLabel = (m: string) => PAY_METHODS(t).find((x) => x[0] === m)?.[1] || m;
+  return (
+    <>
+      <div className="page-heading row">
+        <div>
+          <h1>{fr ? "Mes dépenses du jour" : "مصروفاتي اليوم"}</h1>
+          <p>
+            {fr
+              ? "Nourriture, transport, achats divers payés pendant la journée."
+              : "الطعام والنقل ومشتريات متفرقة دُفعت خلال اليوم."}
+          </p>
+        </div>
+        <button className="btn primary" onClick={() => { modalStore.data = null; setModal("expense"); }}>
+          <Plus size={18} />
+          {t.addExpense}
+        </button>
+      </div>
+      <div className="summary-grid">
+        <Summary label={fr ? "Total dépensé aujourd’hui" : "إجمالي المصروف اليوم"} value={money(total, lang)} />
+        <Summary label={fr ? "Nombre de dépenses" : "عدد المصروفات"} value={formatNumber(rows.length, lang)} />
+      </div>
+      <section className="card">
+        <CardTitle title={fr ? "Aujourd’hui" : "اليوم"} />
+        {rows.map((e) => (
+          <Activity
+            key={e.id}
+            icon={<Wallet />}
+            title={`${e.description}${e.category ? ` · ${e.category}` : ""}`}
+            time={`${hhmm(e.created_at, lang)} · ${mLabel(e.method)}`}
+            amount={num(e.amount)}
+            lang={lang}
+          />
+        ))}
+        {rows.length === 0 && (
+          <p className="muted" style={{ padding: 18 }}>
+            {fr ? "Aucune dépense enregistrée aujourd’hui." : "لا توجد مصروفات مسجلة اليوم."}
+          </p>
+        )}
+      </section>
+    </>
+  );
+}
+
 function WorkerContent({ t, lang, page, setPage, online, setModal, notify, worker }: any) {
   const { shop } = useApp();
   const today = new Date().toLocaleDateString("sv-SE");
@@ -3162,6 +3214,7 @@ function WorkerContent({ t, lang, page, setPage, online, setModal, notify, worke
   if (page === "sales") return <POS t={t} lang={lang} online={online} setModal={setModal} notify={notify} />;
   if (page === "stock") return <StockPage t={t} lang={lang} setModal={setModal} readOnly />;
   if (page === "credit") return <CustomerCreditPage t={t} lang={lang} setModal={setModal} />;
+  if (page === "expenses") return <WorkerExpensesPage t={t} lang={lang} setModal={setModal} />;
   if (page === "history")
     return (
       <>
@@ -3217,6 +3270,13 @@ function WorkerContent({ t, lang, page, setPage, online, setModal, notify, worke
             </div>
           </button>
         )}
+        <button className="sale-cta" style={{ minHeight: 0 }} onClick={() => { modalStore.data = null; setModal("expense"); }}>
+          <Wallet size={22} />
+          <div>
+            <b>{t.addExpense}</b>
+            <small>{fr ? "Nourriture, transport, divers…" : "طعام، نقل، متفرقات…"}</small>
+          </div>
+        </button>
         <button className="sale-cta" style={{ minHeight: 0 }} onClick={() => { modalStore.data = null; setModal("product"); }}>
           <Plus size={22} />
           <div>
@@ -4154,9 +4214,9 @@ useEffect(() => {
           <button onClick={close}><X /></button>
         </div>
         <form onSubmit={submit}>
-          {type === "expense" && (
+                    {type === "expense" && (
             <>
-              <Field label={t.description} placeholder={fr ? "Ex. Transport" : "مثال: النقل"} icon={<FileText size={18} />} value={v.description || ""} onChange={set("description")} />
+              <Field label={t.description} placeholder={fr ? "Ex. Déjeuner, transport…" : "مثال: غداء، نقل…"} icon={<FileText size={18} />} value={v.description || ""} onChange={set("description")} />
               <Field label={t.amount} placeholder="0" type="number" step="0.01" icon={<Banknote size={18} />} value={v.amount || ""} onChange={set("amount")} />
               {pm}
               <label className="field">
@@ -4164,10 +4224,25 @@ useEffect(() => {
                 <div className="select-wrap">
                   <select value={v.category || ""} onChange={set("category")}>
                     <option value="">—</option>
-                    {["Salaire", "Loyer", "Transport", "Électricité", "Autre"].map((c) => <option key={c} value={c}>{c}</option>)}
+                    {(isOwner
+                      ? ["Salaire", "Loyer", "Transport", "Électricité", "Autre"].map((c) => [c, c])
+                      : [
+                          ["Nourriture", fr ? "Nourriture" : "طعام"],
+                          ["Transport", fr ? "Transport" : "نقل"],
+                          ["Fournitures", fr ? "Fournitures" : "مستلزمات"],
+                          ["Autre", fr ? "Autre" : "أخرى"],
+                        ]
+                    ).map(([val, label]) => <option key={val} value={val}>{label}</option>)}
                   </select>
                 </div>
               </label>
+              {!isOwner && (
+                <p className="muted">
+                  {fr
+                    ? "Cette dépense sera déduite de la caisse et visible par le propriétaire."
+                    : "سيتم خصم هذا المصروف من الصندوق ويظهر للمالك."}
+                </p>
+              )}
             </>
           )}
                     {type === "debt" && (() => {

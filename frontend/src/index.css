@@ -2696,6 +2696,52 @@ svg {
   }
 }
 
+/* ---------- ≥801: POS = fixed-height two-pane layout (grid scrolls alone, cart always visible) ---------- */
+@media (min-width: 801px) {
+  .content:has(.pos-layout) {
+    padding-bottom: 20px;
+  }
+  .pos-layout {
+    height: max(480px, calc(100dvh - 122px));
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .app:has(.offline-banner) .pos-layout {
+    height: max(480px, calc(100dvh - 168px));
+  }
+  .pos-products {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .pos-products > .page-heading,
+  .pos-products > .search-wide,
+  .pos-products > .category-pills {
+    flex: none;
+  }
+  .pos-products .product-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    align-content: start;
+    padding: 3px 6px 8px;
+  }
+  .cart-panel {
+    position: relative;
+    top: auto;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+  }
+  .cart-items {
+    flex: 1 1 auto;
+    min-height: 120px;
+    max-height: none;
+    overflow-y: auto;
+  }
+}
+
 /* ---------- ≤1024: icon-rail sidebar (hidden again at ≤800) ---------- */
 @media (max-width: 1024px) {
   .app {

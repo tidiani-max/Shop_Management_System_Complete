@@ -135,3 +135,38 @@ def test_restore_rejects_non_backup_file(shop, tmp_path):
 def test_backup_download_and_worker_blocked(shop):
     r = shop.call("GET", "/backup/download")
     assert r.status_code == 200 and r.content[:15] == b"SQLite format 3"
+
+
+def test_worker_records_own_daily_expense_without_gaining_owner_access(shop):
+    sale(shop, "5000", "cash")
+    w1, u1 = shop.worker(name="Aminata Traoré")
+    w2, _ = shop.worker(name="Oumar Keïta")
+
+    r = shop.call("POST", "/finance/expenses", w1,
+                  json={"description": "Déjeuner", "amount": "700", "method": "cash", "category": "Nourriture"})
+    assert r.status_code == 201 and "balance" not in r.json()
+    assert shop.call("POST", "/finance/expenses", w2,
+                     json={"description": "Taxi", "amount": "300", "method": "orange"}).status_code == 201
+    assert shop.balances() == (4300, -300)
+
+    mine = shop.call("GET", "/finance/expenses?date_from=2000-01-01", w1).json()
+    assert [e["description"] for e in mine] == ["Déjeuner"]
+
+    allx = shop.call("GET", "/finance/expenses").json()
+    assert {e["by"] for e in allx} == {"Aminata Traoré", "Oumar Keïta"}
+    led = shop.call("GET", "/finance/ledger").json()
+    assert {e["by"] for e in led if e["kind"] == "EXPENSE"} == {"Aminata Traoré", "Oumar Keïta"}
+    assert D(shop.call("GET", "/reports/profit?period=day").json()["totals"]["expenses"]) == 1000
+    assert D(shop.call("GET", "/reports/summary").json()["expenses"]) == 1000
+
+    for path in ("/finance/balances", "/finance/ledger", "/reports/profit", "/reports/summary", "/dashboard"):
+        assert shop.call("GET", path, w1).status_code == 403, path
+    assert shop.call("POST", "/finance/opening-balance", w1, json={"cash": "1"}).status_code == 403
+
+
+def test_worker_expense_validation(shop):
+    w, _ = shop.worker()
+    bad = lambda **b: shop.call("POST", "/finance/expenses", w, json={"description": "x", "amount": "100", **b})
+    assert bad(amount="0").status_code == 422
+    assert bad(method="credit").status_code == 422
+    assert shop.call("POST", "/finance/expenses", w, json={"description": "   ", "amount": "100"}).status_code == 422

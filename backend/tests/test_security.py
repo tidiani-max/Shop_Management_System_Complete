@@ -367,7 +367,6 @@ def test_worker_role_boundaries(shop):
         ("GET", "/reports/summary"),
         ("GET", "/dashboard"),
         ("GET", "/finance/balances"),
-        ("POST", "/finance/expenses"),
         ("GET", "/reports/insights"),
         ("POST", "/finance/customer-deposits/refund"),
         ("GET", "/finance/ledger"),

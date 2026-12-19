@@ -44,8 +44,19 @@ def ledger(period: str | None = None, date_from: date | None = None, date_to: da
         d1, d2 = resolve_period(period, date_from, date_to)
         a, b = range_bounds(d1, d2)
         stmt = stmt.where(LedgerEntry.created_at >= a, LedgerEntry.created_at < b)
+    names: dict[int, str | None] = {}
+
+    def who(uid: int | None) -> str | None:
+        if uid is None:
+            return None
+        if uid not in names:
+            u = db.get(User, uid)
+            names[uid] = u.name if u else None
+        return names[uid]
+
     return [{"id": e.id, "account": e.account, "method": e.method, "amount": str(e.amount), "kind": e.kind,
-             "note": e.note, "created_at": e.created_at.isoformat()} for e in db.execute(stmt).scalars()]
+             "note": e.note, "by": who(e.user_id), "created_at": e.created_at.isoformat()}
+            for e in db.execute(stmt).scalars()]
 
 class OpeningIn(BaseModel):
     cash: str | int | float = 0
@@ -68,33 +79,59 @@ class ExpenseIn(BaseModel):
     description: str = Field(min_length=1, max_length=200)
     amount: str | int | float
     method: str = "cash"
-    category: str | None = None
+    category: str | None = Field(default=None, max_length=60)
+
+
+def _expense_out(e: Expense, by: str | None = None) -> dict:
+    out = {"id": e.id, "description": e.description, "category": e.category, "amount": str(e.amount),
+           "method": e.method, "created_at": e.created_at.isoformat()}
+    if by is not None:
+        out["by"] = by
+    return out
 
 
 @router.post("/expenses", status_code=201)
-def add_expense(body: ExpenseIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
+def add_expense(body: ExpenseIn, db: Session = Depends(get_db), user: User = Depends(staff)):
+    """Owner AND worker may record an expense. It reduces cash / mobile money in the ledger and
+    feeds the owner's reports + profit. Workers get no balance back."""
     amt = q2(D(body.amount, "montant"))
     if amt <= 0:
         raise ApiError(422, "INVALID_AMOUNT", "Montant invalide.")
     if body.method not in METHODS:
         raise ApiError(422, "INVALID_METHOD", "Mode de paiement invalide.")
-    e = Expense(description=body.description.strip(), category=body.category, amount=amt, method=body.method,
-                user_id=user.id)
+    desc = body.description.strip()
+    if not desc:
+        raise ApiError(422, "INVALID_DESCRIPTION", "Description requise.")
+    category = (body.category or "").strip() or None
+    e = Expense(description=desc, category=category, amount=amt, method=body.method, user_id=user.id)
     db.add(e)
     db.flush()
     add_ledger(db, body.method, -amt, "EXPENSE", user, "expense", e.id, e.description)
-    return {"id": e.id, "description": e.description, "amount": str(amt), "method": e.method}
+    audit.log(db, user, "EXPENSE_ADDED", "expense", e.id,
+              details={"amount": str(amt), "method": body.method, "category": category})
+    return _expense_out(e)
 
 
 @router.get("/expenses")
 def list_expenses(date_from: date | None = None, date_to: date | None = None, db: Session = Depends(get_db),
-                  user: User = Depends(owner_only)):
+                  user: User = Depends(staff)):
+    """Owner: any period, everyone's expenses. Worker: ONLY their own, ONLY today."""
     stmt = select(Expense).order_by(Expense.id.desc()).limit(300)
-    if date_from or date_to:
+    if user.role != "OWNER":
+        a, b = range_bounds(None, None)
+        stmt = stmt.where(Expense.user_id == user.id, Expense.created_at >= a, Expense.created_at < b)
+    elif date_from or date_to:
         a, b = range_bounds(date_from, date_to)
         stmt = stmt.where(Expense.created_at >= a, Expense.created_at < b)
-    return [{"id": e.id, "description": e.description, "category": e.category, "amount": str(e.amount),
-             "method": e.method, "created_at": e.created_at.isoformat()} for e in db.execute(stmt).scalars()]
+    names: dict[int, str] = {}
+
+    def who(uid: int) -> str:
+        if uid not in names:
+            u = db.get(User, uid)
+            names[uid] = u.name if u else "?"
+        return names[uid]
+
+    return [_expense_out(e, who(e.user_id)) for e in db.execute(stmt).scalars()]
 
 
 # ---------------------------------------------------------------- debts
