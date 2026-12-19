@@ -72,3 +72,44 @@ def test_invalid_factor_and_too_precise_quantity(shop):
     assert r.status_code == 422
     p = shop.product("Y", base="Pièce", price="10", stock="10")
     assert sale(shop, p["id"], "Pièce", "0.0001").status_code == 422
+
+
+def test_wholesale_price_per_packaging_is_not_retail_times_quantity(shop):
+    p = shop.product("Boisson", base="Pièce", price="200", stock="36", units=[
+        {"name": "Carton", "factor": "12", "price": "2000"}, {"name": "Paquet", "factor": "6"}])
+    row = shop.call("GET", "/products").json()[0]
+    carton = next(u for u in row["units"] if u["name"] == "Carton")
+    paquet = next(u for u in row["units"] if u["name"] == "Paquet")
+    assert D(carton["price"]) == 2000 and D(carton["fixed_price"]) == 2000
+    assert D(paquet["price"]) == 1200 and paquet["fixed_price"] is None   # no wholesale price: 6 x 200
+    assert D(sale(shop, p["id"], "Pièce", "1").json()["total"]) == 200
+    assert D(sale(shop, p["id"], "Carton", "2").json()["total"]) == 4000
+    assert shop.stock(p["id"]) == 36 - 1 - 24
+
+
+def test_only_owner_sets_wholesale_price_on_a_new_packaging(shop):
+    p = shop.product("Bonbon", base="Pièce", price="25")
+    url = f"/products/{p['id']}/units"
+    wtok, _ = shop.worker()
+    r = shop.call("POST", url, wtok, json={"name": "Sachet", "factor": "10", "price": "1"})
+    assert r.status_code == 403 and r.json()["code"] == "WORKER_FORBIDDEN"
+    r = shop.call("POST", url, json={"name": "Sachet", "factor": "10", "price": "200"})
+    assert r.status_code == 201
+    assert D(next(u for u in r.json()["units"] if u["name"] == "Sachet")["price"]) == 200
+    r = shop.call("POST", url, json={"name": "Sac", "factor": "100", "price": "-5"})
+    assert r.status_code == 422
+
+
+def test_changing_a_packaging_price_needs_admin_password(shop):
+    p = shop.product("Eau", base="Pièce", price="100", units=[{"name": "Carton", "factor": "12", "price": "1100"}])
+    url = f"/products/{p['id']}"
+    units = [{"name": "Carton", "factor": "12", "price": "1000"}]
+    r = shop.call("PATCH", url, json={"units": units})
+    assert r.status_code == 403 and r.json()["code"] == "ADMIN_PASSWORD_REQUIRED"
+    r = shop.call("PATCH", url, json={"units": units, "admin_password": "admin-secret-9"})
+    assert r.status_code == 200
+    carton = next(u for u in r.json()["units"] if u["name"] == "Carton")
+    assert D(carton["price"]) == 1000
+    # sending the same packagings back (e.g. only the name changed) needs no password
+    r = shop.call("PATCH", url, json={"name_fr": "Eau minérale", "units": units})
+    assert r.status_code == 200

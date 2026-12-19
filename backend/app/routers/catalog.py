@@ -102,6 +102,7 @@ def product_out(p: Product, *, show_cost: bool) -> dict:
                     u.price if u.price is not None else q2(p.price * u.factor)
                 ),
                 "base": False,
+                "fixed_price": str(u.price) if u.price is not None else None,
             }
             for u in p.units
         ],
@@ -345,6 +346,7 @@ def delete_product(
 class UnitAddIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     factor: str | int | float
+    price: str | int | float | None = None
 
 
 @router.post("/products/{pid}/units", status_code=201)
@@ -354,15 +356,18 @@ def add_unit(
     db: Session = Depends(get_db),
     user: User = Depends(staff),
 ):
-    """Staff may ADD a new packaging (e.g. Carton = 200 pieces). No fixed price: the price is always
-    base price x factor. Editing or removing existing packagings stays owner + admin password."""
+    """Staff may ADD a new packaging (e.g. Carton = 12 pieces). Only the OWNER may give it a fixed
+    wholesale price; without one the price is base price x factor. Editing or removing existing
+    packagings stays owner + admin password."""
+    if body.price not in (None, "") and user.role != "OWNER":
+        raise ApiError(403, "WORKER_FORBIDDEN", "Le prix de gros est réservé au propriétaire.")
     p = db.get(Product, pid)
     if not p or not p.active:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
     existing = [{"name": u.name, "factor": u.factor, "price": u.price} for u in p.units]
     defs = validate_unit_defs(
         p.base_unit,
-        existing + [{"name": body.name, "factor": body.factor, "price": None}],
+        existing + [{"name": body.name, "factor": body.factor, "price": body.price}],
     )
     new = defs[-1]
     p.units.append(ProductUnit(**new))
@@ -377,6 +382,7 @@ def add_unit(
         details={
             "unit": new["name"],
             "factor": str(new["factor"]),
+            "price": str(new["price"]) if new["price"] is not None else None,
             "by_role": user.role,
         },
     )

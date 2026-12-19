@@ -1,5 +1,5 @@
 
-=== FILE: ./frontend/dist/assets/index-BoyiCn-A.js ===
+=== FILE: ./frontend/dist/assets/index-ZJ2c_C76.js ===
 
 === FILE: ./frontend/vite.config.ts ===
 export default defineConfig(({ mode }) => {
@@ -13,6 +13,7 @@ function figmaLinkedPackageSourcemaps(): Plugin {
 === FILE: ./frontend/src/CustomerCredit.tsx ===
 const DEPOSIT_METHODS = (fr: boolean): [string, string][] => [
 export function CustomerCreditPage({ t, lang, setModal }: any) {
+export function CustomerCreditForm({ type, t, lang, close, notify }: any) {
 
 === FILE: ./frontend/src/App.tsx ===
 type Lang = "fr" | "ar";
@@ -27,6 +28,15 @@ function Brand({ light = false }: { light?: boolean }) {
 function LanguageButton({
 function Welcome({ t, lang, setLang, setScreen }: any) {
 function AuthLayout({ children, t, lang, setLang, setScreen, title, subtitle }: any) {
+
+=== FILE: ./frontend/src/CustomerPicker.tsx ===
+export type CustPick = { id: string; name: string; phone: string; detail: string };
+export const emptyCust: CustPick = { id: "", name: "", phone: "", detail: "" };
+export const custFullName = (c: CustPick) =>
+export const custParty = (c: CustPick) =>
+const fmt = (n: number) => `${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(n)} FCFA`;
+export function useCustomerInfo(id: string) {
+export function CustomerPicker({ lang, value, onChange, label, allowNone = true, phoneRequired = false }: any) {
 
 === FILE: ./frontend/src/main.tsx ===
 
@@ -78,104 +88,6 @@ const ALERTS: Record<string, { fr: [string, string]; ar: [string, string] }> = {
 function itemLine(type: string, it: any, lang: Lang): string {
 export function OwnerInsights({ lang, period }: { lang: Lang; period: string }) {
 
-=== FILE: ./release/win-unpacked/resources/backend/_internal/frontend_dist/assets/index-BoyiCn-A.js ===
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/env.py ===
-def run_migrations_online() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0003_customer_deposits.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0002_immutability_triggers.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/56fd162ff0fd_add_image_url_to_products.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0006_customer_balance_reverses_id.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0001_initial_schema.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/8461d6400e8b_add_brand_to_products.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0008_allow_direct_cost.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0009_add_product_brand.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0005_customer_balance_invoice_id.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0004_stock_receipts.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/win-unpacked/resources/backend/_internal/alembic/versions/0007_supplier_debts.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/frontend_dist/assets/index-BoyiCn-A.js ===
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/env.py ===
-def run_migrations_online() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0003_customer_deposits.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0002_immutability_triggers.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/56fd162ff0fd_add_image_url_to_products.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0006_customer_balance_reverses_id.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0001_initial_schema.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/8461d6400e8b_add_brand_to_products.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0008_allow_direct_cost.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0009_add_product_brand.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0005_customer_balance_invoice_id.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0004_stock_receipts.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./release/mac-arm64/Shop Management.app/Contents/Resources/backend/_internal/alembic/versions/0007_supplier_debts.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
 === FILE: ./backend/app/routers/catalog.py ===
 def _clean_opt_str(val: str | None) -> str | None:
 class UnitIn(BaseModel):
@@ -222,13 +134,13 @@ def ledger(period: str | None = None, date_from: date | None = None, date_to: da
 class OpeningIn(BaseModel):
 def opening_balance(body: OpeningIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
 class ExpenseIn(BaseModel):
-def add_expense(body: ExpenseIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
+def _expense_out(e: Expense, by: str | None = None) -> dict:
+def add_expense(body: ExpenseIn, db: Session = Depends(get_db), user: User = Depends(staff)):
 def list_expenses(date_from: date | None = None, date_to: date | None = None, db: Session = Depends(get_db),
 def _debt_out(db: Session, d: Debt) -> dict:
 def list_debts(direction: str | None = None, include_closed: bool = False, db: Session = Depends(get_db),
 class DebtIn(BaseModel):
 def add_debt(body: DebtIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
-class RepayIn(BaseModel):
 
 === FILE: ./backend/app/routers/users.py ===
 class WorkerIn(BaseModel):
@@ -389,55 +301,6 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
 def void_invoice(db: Session, user: User, inv: Invoice, reason: str, admin_password: str | None) -> Invoice:
 def serialize(db: Session, inv: Invoice) -> dict:
 
-=== FILE: ./backend/dist/shop-server/_internal/frontend_dist/assets/index-BoyiCn-A.js ===
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/env.py ===
-def run_migrations_online() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0003_customer_deposits.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0002_immutability_triggers.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/56fd162ff0fd_add_image_url_to_products.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0006_customer_balance_reverses_id.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0001_initial_schema.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/8461d6400e8b_add_brand_to_products.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0008_allow_direct_cost.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0009_add_product_brand.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0005_customer_balance_invoice_id.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0004_stock_receipts.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
-=== FILE: ./backend/dist/shop-server/_internal/alembic/versions/0007_supplier_debts.py ===
-def upgrade() -> None:
-def downgrade() -> None:
-
 === FILE: ./backend/tests/test_finance.py ===
 def sale(shop, total="1000", method="cash", token=None, **extra):
 def test_cash_and_mobile_money_tracked_separately(shop):
@@ -450,6 +313,7 @@ def test_daily_register_open_close_reconciliation(shop):
 def test_backup_export_and_restore_roundtrip(shop, tmp_path):
 def test_restore_rejects_non_backup_file(shop, tmp_path):
 def test_backup_download_and_worker_blocked(shop):
+def test_worker_records_own_daily_expense_without_gaining_owner_access(shop):
 
 === FILE: ./backend/tests/test_credit_reports.py ===
 def credit(shop, token=None, **extra):
@@ -517,6 +381,9 @@ def test_litre_with_fractions_is_exact(shop):
 def test_kg_custom_unit_and_unknown_unit_rejected(shop):
 def test_insufficient_stock_blocks_and_changes_nothing(shop):
 def test_invalid_factor_and_too_precise_quantity(shop):
+def test_wholesale_price_per_packaging_is_not_retail_times_quantity(shop):
+def test_only_owner_sets_wholesale_price_on_a_new_packaging(shop):
+def test_changing_a_packaging_price_needs_admin_password(shop):
 
 === FILE: ./backend/tests/test_step2.py ===
 def D(x):
@@ -548,7 +415,7 @@ def test_voided_sales_are_excluded(shop):
 def test_expenses_reduce_the_net_and_periods_work(shop):
 def test_worker_cannot_see_profit(shop):
 
-=== FILE: ./backend/frontend_dist/assets/index-BoyiCn-A.js ===
+=== FILE: ./backend/frontend_dist/assets/index-ZJ2c_C76.js ===
 
 === FILE: ./backend/alembic/env.py ===
 def run_migrations_online() -> None:

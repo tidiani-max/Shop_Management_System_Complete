@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CustomerCreditPage, CustomerCreditForm } from "./CustomerCredit";
 import { CustomerPicker, custFullName, emptyCust, useCustomerInfo, type CustPick } from "./CustomerPicker";
 import { OwnerInsights } from "./Insights";
-import { AddPackagingForm, BASE_UNITS, MoneyField, PackagingBuilder, PhotoPicker } from "./StockInputs";
+import { AddPackagingForm, BASE_UNITS, MoneyField, PackagingBuilder, PhotoPicker, UnitPricesEditor } from "./StockInputs";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -2541,8 +2541,22 @@ function StockPage({ t, lang, setModal, notify, readOnly = false }: any) {
                   )}
                 </div>
               </div>
-              <strong>{formatNumber(q, lang)} {p.base_unit}</strong>
-              <span>{money(num(p.price), lang)}</span>
+              <div>
+  <strong>{formatNumber(q, lang)} {p.base_unit}</strong>
+  {stockBreakdown(p, q) && (
+    <small style={{ display: "block", color: "var(--muted)" }}>= {stockBreakdown(p, q)}</small>
+  )}
+</div>
+              <span style={{ flexDirection: "column", alignItems: "flex-end" }}>
+                {money(num(p.price), lang)}
+                {(p.units || [])
+                  .filter((u: any) => !u.base)
+                  .map((u: any) => (
+                    <small key={u.name} style={{ display: "block", color: "var(--muted)", fontSize: 10 }}>
+                      {u.name}: {money(num(u.price), lang)}
+                    </small>
+                  ))}
+              </span>
               <span className={`badge ${q <= 0 ? "red" : q <= num(p.low_stock_threshold) ? "amber" : "green"}`}>
                 {q <= 0 ? t.out : q <= num(p.low_stock_threshold) ? t.low : lang === "fr" ? "Disponible" : "متوفر"}
               </span>
@@ -3463,7 +3477,7 @@ function POS({ t, lang, online, setModal, notify }: any) {
                       {money(unitPrice(l), lang)} ×{" "}
                       <select value={l.unit} onChange={(e) => patchLine(l.key, { unit: e.target.value })}>
                         {l.product.units.map((u: any) => (
-                          <option key={u.name} value={u.name}>{u.name}</option>
+                          <option key={u.name} value={u.name}>{u.name} · {money(num(u.price), lang)}</option>
                         ))}
                       </select>
                     </small>
@@ -3754,10 +3768,13 @@ const parseUnits = (text: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
     .map((x) => {
-      const [name, factor] = x.split("=").map((y) => y.trim());
-      return { name, factor: (factor || "").replace(",", ".") };
+      const [name, factor, price] = x.split("=").map((y) => y.trim());
+      return {
+        name,
+        factor: (factor || "").replace(",", "."),
+        price: price ? price.replace(",", ".") : null,
+      };
     });
-
 function PurchasePayFields({ v, setV, set, t, lang, suppliers, total }: any) {
   const fr = lang === "fr";
   const { user } = useApp();
@@ -3844,7 +3861,10 @@ function FormModal({ type, t, lang, close, notify, setModal }: any) {
           base_unit: editing.base_unit,
           price: String(num(editing.price)),
           cost: String(num(editing.cost)),
-          units: editing.units.filter((u: any) => !u.base).map((u: any) => `${u.name}=${num(u.factor)}`).join(", "),
+          units: editing.units
+            .filter((u: any) => !u.base)
+            .map((u: any) => `${u.name}=${num(u.factor)}${u.fixed_price != null ? `=${num(u.fixed_price)}` : ""}`)
+            .join(", "),
           threshold: String(num(editing.low_stock_threshold)),
           category: editing.category || "",
         }
@@ -3872,7 +3892,7 @@ useEffect(() => {
   const debtDir = v.dir || ctx.direction || "RECEIVABLE";
   const { data: debtCusts } = useFetch<any[]>(type === "debt" && debtDir === "RECEIVABLE" ? "/customers" : null);
   const { data: suppliers } = useFetch<any[]>(
-    type === "receive" || type === "complete_receipt" || (type === "product" && isOwner && !editing) || (type === "debt" && debtDir === "PAYABLE")
+    type === "receive" || type === "complete_receipt" || (type === "product" && isOwner) || (type === "debt" && debtDir === "PAYABLE")
       ? "/suppliers"
       : null,
   );
@@ -3970,8 +3990,25 @@ useEffect(() => {
           units: parseUnits(v.units || ""),
           low_stock_threshold: v.threshold || "5",
         };
-        if (editing) await api.patch(`/products/${editing.id}`, { ...body, admin_password: v.admin_password });
-        else {
+        if (editing) {
+  await api.patch(`/products/${editing.id}`, { ...body, admin_password: v.admin_password });
+  const st = (v.stock_qty || "").replace(",", ".");
+  if (Number(st) > 0) {
+    const recv: any = { product_id: editing.id, unit_name: v.stock_unit || null, quantity: st };
+    if (isOwner) {
+      const sid = await ensureSupplier();
+      if (sid) recv.supplier_id = sid;
+      if (Number(v.cost) > 0) {
+        Object.assign(
+          recv,
+          { unit_cost: String(Math.round(Number(v.cost) * prodFactor * 1000) / 1000) },
+          payFields(prodTotal),
+        );
+      }
+    }
+    await api.post("/stock/receive", recv);
+  }
+} else {
           const st = (v.stock_qty || "").replace(",", ".");
           const hasStock = !!st && Number(st) > 0;
           let buy: any = {};
@@ -4363,11 +4400,18 @@ useEffect(() => {
               )}
               <MoneyField label={fr ? `Prix de vente (par ${v.base_unit || "unité"})` : "سعر البيع لكل وحدة"} icon={<Banknote size={18} />} value={v.price || ""} onChange={(x: string) => setV((s) => ({ ...s, price: x }))} />
               {editing ? (
-                <Field label={fr ? "Autres unités (ex. Carton=12, Boîte=6)" : "وحدات أخرى (مثال: Carton=12)"} required={false} icon={<Box size={18} />} value={v.units || ""} onChange={set("units")} />
+                <UnitPricesEditor
+                  lang={lang}
+                  baseUnit={v.base_unit || ""}
+                  basePrice={Number((v.price || "0").replace(",", ".")) || 0}
+                  value={v.units || ""}
+                  onChange={(units: string) => setV((x) => ({ ...x, units }))}
+                />
               ) : (
                 <PackagingBuilder
                   lang={lang}
                   baseUnit={v.base_unit || ""}
+                  basePrice={Number((v.price || "0").replace(",", ".")) || 0}
                   onChange={(units: string) =>
                     setV((x) => ({
                       ...x,
@@ -4381,32 +4425,45 @@ useEffect(() => {
                 {isOwner && <MoneyField label={fr ? "Coût d’achat (par unité de base)" : "تكلفة الشراء"} required={false} icon={<Banknote size={18} />} value={v.cost || ""} onChange={(x: string) => setV((s) => ({ ...s, cost: x }))} />}
                 <Field label={fr ? "Seuil stock bas" : "حد المخزون المنخفض"} type="number" step="0.001" icon={<AlertTriangle size={18} />} value={v.threshold || ""} onChange={set("threshold")} />
               </div>
-              {!editing && (
-                <>
-                  <div className="form-grid">
-                    <Field label={fr ? "Stock reçu (quantité)" : "الكمية المستلمة"} required={false} type="number" step="0.001" icon={<Box size={18} />} value={v.stock_qty || ""} onChange={set("stock_qty")} />
-                    <label className="field">
-                      <span>{fr ? "Reçu en" : "مستلم بـ"}</span>
-                      <div className="select-wrap">
-                        <select value={v.stock_unit || ""} onChange={set("stock_unit")}>
-                          <option value="">{v.base_unit || "Unité"}</option>
-                          {parseUnits(v.units || "").filter((u) => Number(u.factor) > 0).map((u) => <option key={u.name} value={u.name}>{u.name} (×{u.factor})</option>)}
-                        </select>
-                      </div>
-                    </label>
-                  </div>
-                  {(() => {
-                    const q = Number((v.stock_qty || "").replace(",", ".")) || 0;
-                    const f = v.stock_unit ? Number(parseUnits(v.units || "").find((u) => u.name === v.stock_unit)?.factor) || 1 : 1;
-                    return q > 0 ? (
-                      <p className="muted"><b>{formatNumber(+(q * f).toFixed(3), lang)} {v.base_unit}</b>{v.stock_unit ? ` = ${formatNumber(q, lang)} ${v.stock_unit} × ${formatNumber(f, lang)}` : ""} {fr ? "seront ajoutés au stock" : "ستضاف إلى المخزون"}</p>
-                    ) : null;
-                  })()}
-                  {isOwner && prodQty > 0 && (
-                    <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={prodTotal} />
-                  )}
-                </>
-              )}
+              <>
+  {editing && (
+    <p className="muted">
+      {fr ? "Stock actuel" : "المخزون الحالي"}: <b>{formatNumber(num(editing.stock_qty), lang)} {editing.base_unit}</b>
+      {stockBreakdown(editing, num(editing.stock_qty)) ? ` = ${stockBreakdown(editing, num(editing.stock_qty))}` : ""}
+    </p>
+  )}
+  <div className="form-grid">
+    <Field
+      label={editing ? (fr ? "Ajouter au stock (quantité)" : "كمية تضاف إلى المخزون") : (fr ? "Stock reçu (quantité)" : "الكمية المستلمة")}
+      required={false} type="number" step="0.001" icon={<Box size={18} />}
+      value={v.stock_qty || ""} onChange={set("stock_qty")}
+    />
+    <label className="field">
+      <span>{fr ? "Reçu en" : "مستلم بـ"}</span>
+      <div className="select-wrap">
+        <select value={v.stock_unit || ""} onChange={set("stock_unit")}>
+          <option value="">{v.base_unit || "Unité"}</option>
+          {parseUnits(v.units || "").filter((u) => Number(u.factor) > 0).map((u) => <option key={u.name} value={u.name}>{u.name} (×{u.factor})</option>)}
+        </select>
+      </div>
+    </label>
+  </div>
+  {(() => {
+    const q = Number((v.stock_qty || "").replace(",", ".")) || 0;
+    const f = v.stock_unit ? Number(parseUnits(v.units || "").find((u) => u.name === v.stock_unit)?.factor) || 1 : 1;
+    const add = +(q * f).toFixed(3);
+    const cur = editing ? num(editing.stock_qty) : 0;
+    return (
+      <p className="muted">
+        {q > 0 && (<><b>+{formatNumber(add, lang)} {v.base_unit}</b>{v.stock_unit ? ` (${formatNumber(q, lang)} ${v.stock_unit} × ${formatNumber(f, lang)})` : ""} · </>)}
+        <b>{fr ? "Stock total" : "إجمالي المخزون"} : {formatNumber(+(cur + add).toFixed(3), lang)} {v.base_unit}</b>
+      </p>
+    );
+  })()}
+  {isOwner && prodQty > 0 && (
+    <PurchasePayFields v={v} setV={setV} set={set} t={t} lang={lang} suppliers={suppliers} total={prodTotal} />
+  )}
+</>
               {!editing && !isOwner && (
                 <p className="muted">{fr ? "Le prix de vente ne pourra plus être changé que par le propriétaire (mot de passe administrateur)." : "لن يتمكن من تغيير سعر البيع بعد ذلك إلا المالك (بكلمة مرور المدير)."}</p>
               )}
@@ -4444,6 +4501,7 @@ useEffect(() => {
                 <AddPackagingForm
                   lang={lang}
                   product={prod}
+                  canPrice={isOwner}
                   onAdded={(n: string) => {
                     refresh();
                     setV((x) => ({ ...x, unit: n }));
@@ -4871,6 +4929,21 @@ function hhmm(iso: string, lang: Lang) {
 function formatNumber(value: number, lang: Lang) {
   return new Intl.NumberFormat(lang === "ar" ? "ar-MA" : "fr-FR").format(value);
 }
+function stockBreakdown(p: any, qty: number): string {
+  const packs = (p.units || [])
+    .filter((u: any) => !u.base && num(u.factor) > 1)
+    .sort((a: any, b: any) => num(b.factor) - num(a.factor));
+  let left = qty;
+  const parts: string[] = [];
+  for (const u of packs) {
+    const f = num(u.factor);
+    const n = Math.floor(left / f + 1e-9);
+    if (n > 0) { parts.push(`${n} ${u.name}`); left = +(left - n * f).toFixed(3); }
+  }
+  if (parts.length === 0) return "";
+  if (left > 0) parts.push(`${+left.toFixed(3)} ${p.base_unit}`);
+  return parts.join(" + ");
+}
 function formatDate(lang: Lang) {
   return new Intl.DateTimeFormat(lang === "ar" ? "ar-MA" : "fr-FR", {
     weekday: "long",
@@ -4879,6 +4952,7 @@ function formatDate(lang: Lang) {
     year: "numeric",
   }).format(new Date());
 }
+
 export { api, errMsg, money, num, waitForServer };
 export { AppCtx, modalStore, receiptStore, useApp, useFetch };
 export default App;

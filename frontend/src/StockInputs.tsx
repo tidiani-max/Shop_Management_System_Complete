@@ -107,10 +107,21 @@ const noEnter = (e: any) => {
   if (e.key === "Enter") e.preventDefault(); // Enter here must not submit the whole product form
 };
 
-type Row = { id: number; name: string; count: string; inner: number };
+type Row = { id: number; name: string; count: string; inner: number; price: string };
 
-/** New product: "1 Carton contient 20 Paquets", "1 Paquet contient 10 Pièces". Emits "Paquet=10, Carton=200". */
-export function PackagingBuilder({ lang, baseUnit, onChange }: { lang: string; baseUnit: string; onChange: (units: string) => void }) {
+/** New product: "1 Carton contient 20 Paquets". Each packaging also gets its own wholesale price.
+ *  Emits "Paquet=10=1000, Carton=200=18000" (price part optional). */
+export function PackagingBuilder({
+  lang,
+  baseUnit,
+  basePrice = 0,
+  onChange,
+}: {
+  lang: string;
+  baseUnit: string;
+  basePrice?: number;
+  onChange: (units: string) => void;
+}) {
   const fr = lang === "fr";
   const [rows, setRows] = useState<Row[]>([]);
   const seq = useRef(0);
@@ -127,23 +138,26 @@ export function PackagingBuilder({ lang, baseUnit, onChange }: { lang: string; b
     const f = factors(rs);
     onChange(
       rs
-        .map((r, i) => ({ name: r.name.trim(), factor: +f[i].toFixed(3) }))
+        .map((r, i) => ({ name: r.name.trim(), factor: +f[i].toFixed(3), price: r.price }))
         .filter((x) => x.name && x.factor > 0)
-        .map((x) => `${x.name}=${x.factor}`)
+        .map((x) => `${x.name}=${x.factor}${x.price ? `=${x.price}` : ""}`)
         .join(", "),
     );
   };
   const patch = (i: number, p: Partial<Row>) => emit(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const remove = (k: number) =>
     emit(rows.filter((_, i) => i !== k).map((r) => ({ ...r, inner: r.inner === k ? -1 : r.inner > k ? r.inner - 1 : r.inner })));
-  const add = () => emit([...rows, { id: ++seq.current, name: "", count: "", inner: rows.length ? rows.length - 1 : -1 }]);
+  const add = () =>
+    emit([...rows, { id: ++seq.current, name: "", count: "", inner: rows.length ? rows.length - 1 : -1, price: "" }]);
   const f = factors(rows);
   return (
     <div style={{ display: "grid", gap: 10 }} onKeyDown={noEnter}>
       <span className="muted">
-        <b>{fr ? "Conditionnements (facultatif)" : "التعبئات (اختياري)"}</b>
+        <b>{fr ? "Conditionnements et prix en gros (facultatif)" : "التعبئات وأسعار الجملة (اختياري)"}</b>
         {" · "}
-        {fr ? "Ex. : 1 Carton contient 20 Paquets, 1 Paquet contient 10 Pièces." : "مثال: الكرتون يحتوي 20 علبة، والعلبة 10 قطع."}
+        {fr
+          ? "Ex. : 1 Carton contient 12 Pièces et se vend 2 000 FCFA. Sans prix en gros : prix au détail × quantité."
+          : "مثال: الكرتون يحتوي 12 قطعة ويُباع بـ 2000. بدون سعر الجملة: سعر التجزئة × الكمية."}
       </span>
       {rows.map((r, i) => (
         <div key={r.id} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 12, display: "grid", gap: 8 }}>
@@ -160,9 +174,16 @@ export function PackagingBuilder({ lang, baseUnit, onChange }: { lang: string; b
             </div>
           </label>
           <CountPicker label={fr ? "Combien ?" : "كم العدد؟"} count={r.count} onCount={(c) => patch(i, { count: c })} />
+          <MoneyField
+            label={fr ? `Prix de vente d’1 ${r.name || "…"} (en gros)` : `سعر بيع 1 ${r.name || "…"} (جملة)`}
+            required={false}
+            value={r.price}
+            onChange={(x: string) => patch(i, { price: x })}
+          />
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <small className="muted">
               {f[i] > 0 ? <b>1 {r.name || "…"} = {nf(f[i])} {base}</b> : ""}
+              {f[i] > 0 && basePrice > 0 ? ` · ${fr ? "au détail ce serait" : "بالتجزئة يساوي"} ${nf(f[i] * basePrice)} FCFA` : ""}
             </small>
             <button type="button" className="icon-only" aria-label="remove" onClick={() => remove(i)}>
               <Trash2 size={16} />
@@ -178,13 +199,133 @@ export function PackagingBuilder({ lang, baseUnit, onChange }: { lang: string; b
   );
 }
 
-/** Receive stock on an EXISTING product that lacks the packaging (e.g. Carton). Calls POST /products/{id}/units. */
-export function AddPackagingForm({ lang, product, onAdded }: { lang: string; product: any; onAdded: (name: string) => void }) {
+/** Edit an existing product (owner): each packaging = name, how many base units, wholesale price.
+ *  Value / emitted format: "Carton=12=2000, Sac 10kg=10=8500" (price part optional). */
+export function UnitPricesEditor({
+  lang,
+  baseUnit,
+  basePrice,
+  value,
+  onChange,
+}: {
+  lang: string;
+  baseUnit: string;
+  basePrice: number;
+  value: string;
+  onChange: (units: string) => void;
+}) {
+  const fr = lang === "fr";
+  type URow = { id: number; name: string; factor: string; price: string };
+  const parse = (s: string): URow[] =>
+    s
+      .split(/[,;\n]/)
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x, i) => {
+        const [name, factor, price] = x.split("=").map((y) => y.trim());
+        return { id: i + 1, name: name || "", factor: factor || "", price: price || "" };
+      });
+  const [rows, setRows] = useState<URow[]>(() => parse(value));
+  const seq = useRef(rows.length);
+  const cleanFactor = (s: string) => {
+    let t = s.replace(/,/g, ".").replace(/[^\d.]/g, "");
+    const k = t.indexOf(".");
+    if (k >= 0) t = t.slice(0, k + 1) + t.slice(k + 1).replace(/\./g, "").slice(0, 3);
+    return t;
+  };
+  const emit = (rs: URow[]) => {
+    setRows(rs);
+    onChange(
+      rs
+        .filter((r) => r.name.trim() && toNum(r.factor) > 0)
+        .map((r) => `${r.name.trim()}=${toNum(r.factor)}${r.price ? `=${r.price}` : ""}`)
+        .join(", "),
+    );
+  };
+  const patch = (id: number, p: Partial<URow>) => emit(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  const base = baseUnit || (fr ? "unité" : "وحدة");
+  return (
+    <div style={{ display: "grid", gap: 10 }} onKeyDown={noEnter}>
+      <span className="muted">
+        <b>{fr ? "Conditionnements et prix en gros" : "التعبئات وأسعار الجملة"}</b>
+        {" · "}
+        {fr
+          ? "Sans prix en gros : prix au détail × quantité. Toute modification demande le mot de passe administrateur."
+          : "بدون سعر الجملة: سعر التجزئة × الكمية. أي تعديل يتطلب كلمة مرور المدير."}
+      </span>
+      {rows.map((r) => {
+        const fa = toNum(r.factor);
+        return (
+          <div key={r.id} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 12, display: "grid", gap: 8 }}>
+            <div className="form-grid">
+              <label className="field">
+                <span>{fr ? "Nom (Carton, Sac 10 kg…)" : "الاسم (كرتون، كيس 10 كغ…)"}</span>
+                <div className="input-wrap">
+                  <input value={r.name} onChange={(e) => patch(r.id, { name: e.target.value })} />
+                </div>
+              </label>
+              <label className="field">
+                <span>{fr ? `Contient combien de ${base} ?` : `كم ${base} يحتوي؟`}</span>
+                <div className="input-wrap">
+                  <input
+                    inputMode="decimal"
+                    dir="ltr"
+                    placeholder="12"
+                    value={r.factor}
+                    onChange={(e) => patch(r.id, { factor: cleanFactor(e.target.value) })}
+                  />
+                </div>
+              </label>
+            </div>
+            <MoneyField
+              label={fr ? `Prix de vente d’1 ${r.name || "…"} (en gros)` : `سعر بيع 1 ${r.name || "…"} (جملة)`}
+              required={false}
+              value={r.price}
+              onChange={(x: string) => patch(r.id, { price: x })}
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <small className="muted">
+                {fa > 0 ? <b>1 {r.name || "…"} = {nf(fa)} {base}</b> : ""}
+                {fa > 0 && basePrice > 0 ? ` · ${fr ? "au détail ce serait" : "بالتجزئة يساوي"} ${nf(fa * basePrice)} FCFA` : ""}
+              </small>
+              <button type="button" className="icon-only" aria-label="remove" onClick={() => emit(rows.filter((x) => x.id !== r.id))}>
+                <Trash2 size={16} />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        className="btn small secondary"
+        onClick={() => emit([...rows, { id: ++seq.current, name: "", factor: "", price: "" }])}
+      >
+        <Plus size={15} />
+        {fr ? "Ajouter un conditionnement" : "إضافة تعبئة"}
+      </button>
+    </div>
+  );
+}
+
+/** Receive stock on an EXISTING product that lacks the packaging (e.g. Carton). Calls POST /products/{id}/units.
+ *  Only the owner (canPrice) can also set the wholesale price. */
+export function AddPackagingForm({
+  lang,
+  product,
+  onAdded,
+  canPrice = false,
+}: {
+  lang: string;
+  product: any;
+  onAdded: (name: string) => void;
+  canPrice?: boolean;
+}) {
   const fr = lang === "fr";
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [count, setCount] = useState("");
   const [inner, setInner] = useState("");
+  const [price, setPrice] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const units: any[] = product.units || [];
@@ -195,12 +336,17 @@ export function AddPackagingForm({ lang, product, onAdded }: { lang: string; pro
     setBusy(true);
     setErr("");
     try {
-      await api.post(`/products/${product.id}/units`, { name: name.trim(), factor: String(factor) });
+      await api.post(`/products/${product.id}/units`, {
+        name: name.trim(),
+        factor: String(factor),
+        price: canPrice && price ? price : null,
+      });
       onAdded(name.trim());
       setOpen(false);
       setName("");
       setCount("");
       setInner("");
+      setPrice("");
     } catch (e) {
       setErr(errMsg(e));
     } finally {
@@ -228,9 +374,18 @@ export function AddPackagingForm({ lang, product, onAdded }: { lang: string; pro
         </div>
       </label>
       <CountPicker label={fr ? "Combien ?" : "كم العدد؟"} count={count} onCount={setCount} />
+      {canPrice && (
+        <MoneyField
+          label={fr ? `Prix de vente d’1 ${name.trim() || "…"} (en gros, optionnel)` : `سعر بيع 1 ${name.trim() || "…"} (جملة، اختياري)`}
+          required={false}
+          value={price}
+          onChange={setPrice}
+        />
+      )}
       {factor > 0 && name.trim() && (
         <small className="muted">
           <b>1 {name.trim()} = {nf(factor)} {product.base_unit}</b>
+          {Number(product.price) > 0 ? ` · ${fr ? "au détail ce serait" : "بالتجزئة يساوي"} ${nf(factor * Number(product.price))} FCFA` : ""}
         </small>
       )}
       {err && <p className="form-error">{err}</p>}
@@ -245,6 +400,7 @@ export function AddPackagingForm({ lang, product, onAdded }: { lang: string; pro
     </div>
   );
 }
+
 export function PhotoPicker({ value, onChange, fr }: any) {
   const pick = (f?: File) => {
     if (!f) return;

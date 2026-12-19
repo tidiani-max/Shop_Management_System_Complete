@@ -55,7 +55,10 @@ def validate_unit_defs(base_unit: str, units: list[dict]) -> list[dict]:
         if factor <= 0 or q3(factor) != factor:
             raise ApiError(422, "INVALID_FACTOR", f"Facteur invalide pour {name} (max 3 décimales, > 0).")
         price = u.get("price")
-        out.append({"name": name, "factor": factor, "price": None if price in (None, "") else q2(D(price, "prix"))})
+        price = None if price in (None, "") else q2(D(price, "prix"))
+        if price is not None and price < 0:
+            raise ApiError(422, "INVALID_NUMBER", f"Prix invalide pour {name}.")
+        out.append({"name": name, "factor": factor, "price": price})
     return out
 
 
