@@ -170,3 +170,27 @@ def test_worker_expense_validation(shop):
     assert bad(amount="0").status_code == 422
     assert bad(method="credit").status_code == 422
     assert shop.call("POST", "/finance/expenses", w, json={"description": "   ", "amount": "100"}).status_code == 422
+
+
+def test_extra_money_is_kept_as_advance_then_used_for_a_later_purchase(shop):
+    wtok, _ = shop.worker()
+    c = shop.call("POST", "/customers", wtok, json={"name": "Fatou"}).json()
+
+    # no customer: handing over more than the total is refused
+    assert sale(shop, "3000", "cash", token=wtok, paid_amount="5000").status_code == 422
+
+    r = sale(shop, "3000", "cash", token=wtok, customer_id=c["id"], paid_amount="5000")
+    assert r.status_code == 201, r.text
+    inv = r.json()
+    assert D(inv["total"]) == 3000 and D(inv["paid_amount"]) == 3000 and D(inv["advance_added"]) == 2000
+    assert shop.balances()[0] == 5000                                  # all the money received is in the cash box
+    assert D(shop.call("GET", "/reports/summary").json()["revenue"]) == 3000   # but revenue is only the sale
+    accts = shop.call("GET", "/finance/customer-accounts", wtok).json()
+    assert D(accts[0]["deposit_balance"]) == 2000
+
+    # later: she takes goods worth 1500 against her saved money
+    r2 = sale(shop, "1500", "cash", token=wtok, customer_id=c["id"], use_advance=True)
+    assert r2.status_code == 201, r2.text
+    assert D(r2.json()["advance_used"]) == 1500 and D(r2.json()["paid_amount"]) == 0
+    assert shop.balances()[0] == 5000                                  # no new cash moved
+    assert D(shop.call("GET", "/finance/customer-accounts", wtok).json()[0]["deposit_balance"]) == 500

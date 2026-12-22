@@ -1708,7 +1708,7 @@ function Shell({
             { id: "dashboard", label: t.home, icon: Home },
             { id: "sales", label: t.sales, icon: ShoppingCart },
             { id: "stock", label: t.stock, icon: Package },
-            { id: "credit", label: lang === "fr" ? "Crédits clients" : "ديون العملاء", icon: Users },
+            { id: "credit", label: t.debts, icon: Users },
             { id: "expenses", label: lang === "fr" ? "Mes dépenses" : "مصروفاتي", icon: Wallet },
             { id: "history", label: t.history, icon: History },
             { id: "settings", label: t.settings, icon: Settings },
@@ -2359,6 +2359,9 @@ function RegisterCard({ t, lang, notify }: any) {
 
 function DebtsPage({ t, lang, setModal }: any) {
   const fr = lang === "fr";
+  const { user } = useApp();
+  const isOwner = true;
+  const canCredit = true;
   const [tab, setTab] = useState("mine");
   const { data } = useFetch<any>("/finance/debts");
   const dir = tab === "mine" ? "RECEIVABLE" : "PAYABLE";
@@ -2368,21 +2371,25 @@ function DebtsPage({ t, lang, setModal }: any) {
       <div className="page-heading row">
         <div>
           <h1>{t.debts}</h1>
-          <p>{lang === "fr" ? "Suivez simplement ce qui reste à payer." : "تابع بسهولة ما تبقى من الديون."}</p>
+          <p>{fr ? "Suivez simplement ce qui reste à payer." : "تابع بسهولة ما تبقى من الديون."}</p>
         </div>
         <div className="action-group">
           <button className="btn secondary" onClick={() => { modalStore.data = null; setModal("deposit"); }}>
             <Banknote size={18} />
-            {lang === "fr" ? "Avance client" : "سلفة عميل"}
+            {fr ? "Avance client" : "سلفة عميل"}
           </button>
-          <button className="btn secondary" onClick={() => { modalStore.data = null; setModal("credit"); }}>
-            <ShoppingCart size={18} />
-            {lang === "fr" ? "Crédit client (articles)" : "دين عميل (منتجات)"}
-          </button>
-          <button className="btn primary" onClick={() => { modalStore.data = { direction: dir }; setModal("debt"); }}>
-            <Plus size={18} />
-            {t.addDebt}
-          </button>
+          {canCredit && (
+            <button className="btn secondary" onClick={() => { modalStore.data = null; setModal("credit"); }}>
+              <ShoppingCart size={18} />
+              {fr ? "Crédit client (articles)" : "دين عميل (منتجات)"}
+            </button>
+          )}
+          {isOwner && (
+            <button className="btn primary" onClick={() => { modalStore.data = { direction: dir }; setModal("debt"); }}>
+              <Plus size={18} />
+              {t.addDebt}
+            </button>
+          )}
         </div>
       </div>
       <div className="tabs">
@@ -2390,10 +2397,12 @@ function DebtsPage({ t, lang, setModal }: any) {
           {t.owedToMe}
           <span>{money(num(data?.total_receivable), lang)}</span>
         </button>
-        <button className={tab === "theirs" ? "active" : ""} onClick={() => setTab("theirs")}>
-          {t.owedByMe}
-          <span>{money(num(data?.total_payable), lang)}</span>
-        </button>
+        {isOwner && (
+          <button className={tab === "theirs" ? "active" : ""} onClick={() => setTab("theirs")}>
+            {t.owedByMe}
+            <span>{money(num(data?.total_payable), lang)}</span>
+          </button>
+        )}
       </div>
       <section className="card table-card">
         <div className="people-list">
@@ -2612,17 +2621,17 @@ function StockPage({ t, lang, setModal, notify, readOnly = false }: any) {
           return;
         }
         try {
-          const token = getToken();
-          const res = await fetch(`http://127.0.0.1:8765/api/v1/products/${p.id}?hard=true`, {
-            method: "DELETE",
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          });
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            throw new Error(errData?.message || errData?.detail || `HTTP ${res.status}`);
-          }
+          const r = await api.delete(`/products/${p.id}?hard=true`);
           refresh();
-          notify(fr ? "Produit supprimé" : "تم حذف المنتج");
+          notify(
+            r?.mode === "deactivated"
+              ? fr
+                ? "Produit retiré de la liste (son historique de ventes et de stock est conservé)"
+                : "تمت إزالة المنتج من القائمة (سجل المبيعات والمخزون محفوظ)"
+              : fr
+                ? "Produit supprimé"
+                : "تم حذف المنتج",
+          );
         } catch (e) {
           notify(errMsg(e));
         }
@@ -3227,7 +3236,7 @@ function WorkerContent({ t, lang, page, setPage, online, setModal, notify, worke
   const fr = lang === "fr";
   if (page === "sales") return <POS t={t} lang={lang} online={online} setModal={setModal} notify={notify} />;
   if (page === "stock") return <StockPage t={t} lang={lang} setModal={setModal} readOnly />;
-  if (page === "credit") return <CustomerCreditPage t={t} lang={lang} setModal={setModal} />;
+  if (page === "credit") return <DebtsPage t={t} lang={lang} setModal={setModal} />;
   if (page === "expenses") return <WorkerExpensesPage t={t} lang={lang} setModal={setModal} />;
   if (page === "history")
     return (
@@ -3349,6 +3358,7 @@ function POS({ t, lang, online, setModal, notify }: any) {
   const creditRemaining = Math.max(0, total - advUsedPreview - paidNum);
   const count = cart.length;
   const dueNow = total - (useAdv ? Math.min(advAvail, total) : 0);
+  const overpayPreview = payment !== "credit" && paidNow !== "" ? Math.max(0, paidNum - total) : 0;
   const addProduct = (p: any) =>
     setCart((c) => {
       const ex = c.find((l) => l.product.id === p.id && l.unit === p.base_unit);
@@ -3559,15 +3569,23 @@ function POS({ t, lang, online, setModal, notify }: any) {
                   <input type="checkbox" checked={useAdv} onChange={(e) => setUseAdv(e.target.checked)} />
                 </label>
               )}
-              {customerId && (
-                <Field label={fr ? "Montant payé maintenant (optionnel)" : "المبلغ المدفوع الآن (اختياري)"} required={false} type="number" value={paidNow} onChange={(e: any) => setPaidNow(e.target.value)} />
+              {(customerId || buyerName.trim()) && (
+                <>
+                  <Field label={fr ? "Montant reçu du client (optionnel)" : "المبلغ المستلم من العميل (اختياري)"} required={false} type="number" value={paidNow} onChange={(e: any) => setPaidNow(e.target.value)} />
+                  {overpayPreview > 0 && (
+                    <p className="muted">
+                      <b>{fr ? "Surplus gardé en avance pour ce client" : "الزيادة تُحفظ كسلفة لهذا العميل"}: {money(overpayPreview, lang)}</b>
+                    </p>
+                  )}
+                </>
               )}
               <button
   className="btn primary full sale-confirm"
   disabled={
     busy ||
     total <= 0 ||
-    (creditRemaining > 0 && (!canCredit || (!customerId && !buyerName.trim())))
+    (creditRemaining > 0 && (!canCredit || (!customerId && !buyerName.trim()))) ||
+    (overpayPreview > 0 && !customerId && !buyerName.trim())
   }
   onClick={confirm}
 >
@@ -4880,6 +4898,12 @@ function ReceiptModal({ t, lang, close, notify }: any) {
                 <>
                   <span>{lang === "fr" ? "Avance utilisée" : "سلفة مستخدمة"}</span>
                   <b>{money(num(inv.advance_used), lang)}</b>
+                </>
+              )}
+              {num(inv.advance_added) > 0 && (
+                <>
+                  <span>{lang === "fr" ? "Avance gardée pour vous" : "سلفة محفوظة لكم"}</span>
+                  <b>{money(num(inv.advance_added), lang)}</b>
                 </>
               )}
             </div>

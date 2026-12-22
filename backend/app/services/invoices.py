@@ -111,8 +111,17 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
         pa = payload.get("paid_amount")
         paid = total if pa in (None, "") else q2(D(pa, "montant payé"))
 
-    if paid < 0 or paid > total:
+    overpay = ZERO
+    if paid < 0 or (paid > total and method == "credit"):
         raise ApiError(422, "INVALID_AMOUNT", "Montant payé invalide.")
+    if paid > total:
+        # customer handed over more than the total: the sale is booked for the exact total and the
+        # extra stays with the shop as that customer's advance (never lost, never revenue)
+        if not customer:
+            raise ApiError(422, "CUSTOMER_REQUIRED",
+                           "Sélectionnez un client pour garder l'argent en trop en avance.")
+        overpay = paid - total
+        paid = total
 
     use_advance = bool(payload.get("use_advance"))
     raw_adv = payload.get("advance_amount")
@@ -124,7 +133,8 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
         if raw_adv not in (None, ""):
             adv_used = q2(D(raw_adv, "avance utilisée"))
         else:
-            max_needed = max(ZERO, total - paid)
+            explicit_paid = payload.get("paid_amount") not in (None, "")
+            max_needed = max(ZERO, total - paid) if explicit_paid else total
             adv_used = min(avail_adv, max_needed)
         if adv_used < 0 or adv_used > avail_adv:
             raise ApiError(422, "INSUFFICIENT_DEPOSIT", f"Avance insuffisante (disponible: {avail_adv}).")
@@ -177,6 +187,15 @@ def create_invoice(db: Session, user: User, payload: dict) -> Invoice:
     db.flush()
     if paid > 0:
         add_ledger(db, paid_method, paid, "SALE", user, "invoice", inv.id, receipt_no)
+    if overpay > 0:
+        dep = CustomerBalanceEntry(customer_id=customer.id, kind="DEPOSIT", amount=overpay, method=paid_method,
+                                   invoice_id=inv.id, user_id=user.id, note=f"Surplus {receipt_no}")
+        db.add(dep)
+        db.flush()
+        add_ledger(db, paid_method, overpay, "CUSTOMER_DEPOSIT", user, "customer_deposit", dep.id,
+                   f"Avance (surplus) {customer.name}")
+        audit.log(db, user, "CUSTOMER_DEPOSIT", "customer", customer.id,
+                  details={"amount": str(overpay), "method": paid_method, "from_invoice": receipt_no})
     if owed > 0:
         db.add(Debt(direction="RECEIVABLE", customer_id=customer.id, invoice_id=inv.id,
                     original_amount=owed, balance=owed, note=receipt_no))
@@ -255,6 +274,8 @@ def serialize(db: Session, inv: Invoice) -> dict:
         "payment_method": inv.payment_method, "paid_method": inv.paid_method,
         "total": str(inv.total), "paid_amount": str(inv.paid_amount),
         "advance_used": str(adv),
+        "advance_added": str(sum((e.amount for e in db.execute(select(CustomerBalanceEntry).where(
+            CustomerBalanceEntry.invoice_id == inv.id, CustomerBalanceEntry.kind == "DEPOSIT")).scalars()), ZERO)),
         "balance_due": str(inv.total - inv.paid_amount - adv), "note": inv.note,
         "voided_at": inv.voided_at.isoformat() if inv.voided_at else None,
         "voided_by": voider.name if voider else None, "void_reason": inv.void_reason,

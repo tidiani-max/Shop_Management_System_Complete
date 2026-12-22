@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from .. import security
 from ..db import get_db
 from ..errors import ApiError
-from ..models import Customer, InvoiceLine, Product, ProductUnit, Supplier, User
+from ..models import (Customer, InvoiceLine, Product, ProductUnit, StockMovement, StockReceipt, Supplier,
+                      User)
 from ..services import audit
 from ..services.units import UNIT_PRESETS, D, q2, q3, validate_unit_defs
 
@@ -303,33 +304,32 @@ def delete_product(
     db: Session = Depends(get_db),
     user: User = Depends(owner_only),
 ):
+    """hard=true: really erase the product if it was never used. If it has sales or stock history it is
+    archived instead (hidden everywhere, history kept for reports and audit)."""
     p = db.get(Product, pid)
     if not p:
         raise ApiError(404, "NOT_FOUND", "Produit introuvable.")
     if hard:
-        has_invoices = (
-            db.execute(
-                select(InvoiceLine.id).where(InvoiceLine.product_id == pid).limit(1)
-            ).first()
-            is not None
-        )
-        if has_invoices:
-            raise ApiError(
-                409,
-                "PRODUCT_HAS_INVOICES",
-                "Impossible de supprimer définitivement un produit déjà vendu. Utilisez « Désactiver ».",
+        used = any(
+            db.execute(select(col).where(ref == pid).limit(1)).first() is not None
+            for col, ref in (
+                (InvoiceLine.id, InvoiceLine.product_id),
+                (StockMovement.id, StockMovement.product_id),
+                (StockReceipt.id, StockReceipt.product_id),
             )
-        audit.log(
-            db,
-            user,
-            "PRODUCT_DELETED",
-            "product",
-            p.id,
-            details={"name": p.name_fr, "hard": True},
         )
-        db.delete(p)
-        db.flush()
-        return {"ok": True, "mode": "deleted"}
+        if not used:
+            audit.log(
+                db,
+                user,
+                "PRODUCT_DELETED",
+                "product",
+                p.id,
+                details={"name": p.name_fr, "hard": True},
+            )
+            db.delete(p)
+            db.flush()
+            return {"ok": True, "mode": "deleted"}
 
     p.active = False
     audit.log(
@@ -338,11 +338,9 @@ def delete_product(
         "PRODUCT_DEACTIVATED",
         "product",
         p.id,
-        details={"name": p.name_fr, "hard": False},
+        details={"name": p.name_fr, "hard_requested": hard},
     )
     return {"ok": True, "mode": "deactivated"}
-
-
 class UnitAddIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     factor: str | int | float

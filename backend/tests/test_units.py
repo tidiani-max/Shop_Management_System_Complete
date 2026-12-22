@@ -113,3 +113,14 @@ def test_changing_a_packaging_price_needs_admin_password(shop):
     # sending the same packagings back (e.g. only the name changed) needs no password
     r = shop.call("PATCH", url, json={"name_fr": "Eau minérale", "units": units})
     assert r.status_code == 200
+
+
+
+def test_delete_product_erases_unused_and_archives_used(shop):
+    clean = shop.product("Neuf", base="Pièce", price="100")
+    r = shop.call("DELETE", f"/products/{clean['id']}?hard=true")
+    assert r.status_code == 200 and r.json()["mode"] == "deleted"
+    used = shop.product("Riz", base="Kg", price="750", stock="10")
+    r = shop.call("DELETE", f"/products/{used['id']}?hard=true")
+    assert r.status_code == 200 and r.json()["mode"] == "deactivated"
+    assert all(p["id"] not in (clean["id"], used["id"]) for p in shop.call("GET", "/products").json())

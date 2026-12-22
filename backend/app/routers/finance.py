@@ -182,8 +182,7 @@ def _debt_out(db: Session, d: Debt) -> dict:
 @router.get("/debts")
 def list_debts(direction: str | None = None, include_closed: bool = False, db: Session = Depends(get_db),
                user: User = Depends(staff)):
-    if user.role != "OWNER":  # workers only ever see what customers owe, never supplier payables
-        direction = "RECEIVABLE"
+
     stmt = select(Debt).order_by(Debt.id.desc())
     if direction:
         stmt = stmt.where(Debt.direction == direction.upper())
@@ -193,7 +192,7 @@ def list_debts(direction: str | None = None, include_closed: bool = False, db: S
     recv = sum((d.balance for d in rows if d.direction == "RECEIVABLE" and d.status == "OPEN"), ZERO)
     pay = sum((d.balance for d in rows if d.direction == "PAYABLE" and d.status == "OPEN"), ZERO)
     return {"items": [_debt_out(db, d) for d in rows], "total_receivable": str(recv),
-            "total_payable": str(pay if user.role == "OWNER" else ZERO)}
+            "total_payable": str(pay)}
 
 
 class DebtIn(BaseModel):
@@ -208,7 +207,7 @@ class DebtIn(BaseModel):
 
 
 @router.post("/debts", status_code=201)
-def add_debt(body: DebtIn, db: Session = Depends(get_db), user: User = Depends(owner_only)):
+def add_debt(body: DebtIn, db: Session = Depends(get_db), user: User = Depends(staff)):
     amt = q2(D(body.amount, "montant"))
     if amt <= 0:
         raise ApiError(422, "INVALID_AMOUNT", "Montant invalide.")
@@ -249,8 +248,7 @@ def repay_debt(did: int, body: RepayIn, db: Session = Depends(get_db), user: Use
     d = db.get(Debt, did)
     if not d or d.status != "OPEN":
         raise ApiError(404, "NOT_FOUND", "Dette introuvable ou déjà soldée.")
-    if user.role != "OWNER" and d.direction != "RECEIVABLE":
-        raise ApiError(403, "WORKER_FORBIDDEN", "Paiement fournisseur réservé au propriétaire.")
+
     amt = q2(D(body.amount, "montant"))
     if amt <= 0 or amt > d.balance:
         raise ApiError(422, "INVALID_AMOUNT", f"Montant invalide (reste à payer: {d.balance}).")

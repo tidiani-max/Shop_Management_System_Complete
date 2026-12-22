@@ -68,6 +68,7 @@ export const api = {
   get: <T = any>(p: string) => request<T>("GET", p),
   post: <T = any>(p: string, b: unknown = {}) => request<T>("POST", p, b),
   patch: <T = any>(p: string, b: unknown = {}) => request<T>("PATCH", p, b),
+  delete: <T = any>(p: string) => request<T>("DELETE", p),
 };
 
 /** Server money/quantities are exact decimal strings; the UI only displays them. */
